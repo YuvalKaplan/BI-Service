@@ -141,7 +141,7 @@ The rules aim to remove the fund types that don't express stock selection within
 
 - by its symbol, but only when the security behind that symbol agrees with the line's ISIN / CUSIP or name (a holding's symbol can belong to a different security elsewhere);
 - else by ISIN;
-- else by name – a line a fund lists by name alone is first matched to a company already in our data whose name has exactly the same words, once the line's own additions are taken out ("common stock", the share class, the currency); otherwise a name search accepts a candidate only when every meaningful word of the shorter name matches the longer one – never on a single shared word – preferring one of exactly the same name and a listing that still trades.
+- else by name – a line a fund lists by name alone is first matched to a company already in our data whose name has exactly the same words, once the line's own additions are taken out ("common stock", the share class, the currency); otherwise a name search accepts a candidate only when every meaningful word of the shorter name matches the longer one – never on a single shared word – preferring one of exactly the same name and a listing that still trades. Either way, a name match must also agree with the line's own price per share (its market value over its share count, in dollars): within 1.5 times the latest price of one of the company's listings, converted to dollars – two companies can share a name (a $342 "Taiwan Semiconductor" line is TSMC's ADR, not a $2 Taiwanese namesake), and a match the price refutes is rejected for the next candidate. A depositary receipt's price is a multiple of the share's, so a receipt, or a listing away from the company's home market, can confirm a match but not refute it; a company with no recent price can't be checked and is accepted.
 
 Lines that aren't stocks are recognised and excluded from the calculation: cash and sweeps, currencies and FX legs, money-market and other funds, derivatives and options, bonds, equity-linked notes (which often carry their issuer's symbol – an ELN on JPMorgan is not JPMorgan stock), rights, warrants and private holdings. Shares of private companies that a fund lists without any identifier (a share series, preferred stock, a partnership – or, in a fund that identifies all its listed holdings, any such line no listed company is named like) are counted apart: they can never be best ideas, and the fund's other holdings are weighted over its listed part.
 
@@ -495,6 +495,7 @@ A **simulation** replays the same rules week by week over the holdings collected
 | Benchmark coverage | ≥ 70% to enter / ≥ 65% to stay (Global funds: each part against its region's) |
 | Equal weighting | Excluded when the fund says it weights equally and its 90th-percentile position is under 2× its 10th-percentile one |
 | Holdings freshness | Latest holdings ≤ 14 days old |
+| Name-only holding lines: price check | Within 1.5× of the latest price of one of the company's listings |
 
 ### Company data and large cap
 

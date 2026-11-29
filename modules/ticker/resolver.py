@@ -1,5 +1,6 @@
 import re
 import log
+from collections.abc import Callable
 from datetime import date, timedelta
 from typing import Any
 
@@ -81,6 +82,7 @@ class TickerResolver:
         isin: str | None = None,
         cusip: str | None = None,
         name: str | None = None,
+        accept: Callable[[dict], bool] | None = None,
     ) -> Any:
         """
         A line of an FMP fund holdings answer (etf/holdings: asset, isin, securityCusip, name).
@@ -88,7 +90,9 @@ class TickerResolver:
         ISIN (else the CUSIP) agrees, or with neither on both sides the names match (a fund's
         symbol can be another company's: FAB, First Abu Dhabi Bank, is a First Trust fund on
         FMP). Else the ISIN is searched, else the name (a verified name search - FMP lists some
-        stocks by name only, e.g. "SAMSUNG ELECTRONICS CO").
+        stocks by name only, e.g. "SAMSUNG ELECTRONICS CO"), each candidate's profile only
+        taken when `accept` (profile -> bool) takes it - the holdings download's price check
+        (line_price.PriceCheck.profile_agrees): names can't tell apart companies of one name.
         """
         if symbol:
             profile = self._fmp_profile(symbol)
@@ -99,7 +103,7 @@ class TickerResolver:
         if isin:
             return self._resolve_by_isin(isin)
         if name:
-            return self._resolve_by_name(name)
+            return self._resolve_by_name(name, accept)
         return None
 
     def _fmp_profile(self, symbol: str) -> dict | None:
@@ -116,21 +120,22 @@ class TickerResolver:
             return profile['cusip'] == cusip
         return not name or not profile.get('companyName') or tu.names_match(tu.holding_line_name(name), profile['companyName'])
 
-    def _resolve_by_name(self, name: str) -> Any:
+    def _resolve_by_name(self, name: str, accept: Callable[[dict], bool] | None = None) -> Any:
         """A verified name search on the line's name as its company's (util.holding_line_name),
-        the first of config.Resolver.NAME_CANDIDATES matching listings that is valid - FMP's
-        first answer is often a dead line (Lenovo's LEN.SW, Unilever's UNLYD)."""
-        if name in self._name_cache:
-            return self._name_cache[name]
-        result = None
-        for fmp_symbol_full in tu.name_search_candidates(tu.holding_line_name(name))[:config.Resolver.NAME_CANDIDATES]:
+        the first of config.Resolver.NAME_CANDIDATES matching listings that `accept` takes (when
+        given) and that is valid - FMP's first answer is often a dead line (Lenovo's LEN.SW,
+        Unilever's UNLYD). The search is cached by name, each candidate's result by its symbol."""
+        if name not in self._name_cache:
+            self._name_cache[name] = tu.name_search_candidates(tu.holding_line_name(name))[:config.Resolver.NAME_CANDIDATES]
+        for fmp_symbol_full in self._name_cache[name]:
             profile = self._fmp_profile(fmp_symbol_full)
-            if profile is not None:
-                result = self._populate(profile)
-                if result is not None:
-                    break
-        self._name_cache[name] = result
-        return result
+            if profile is None or (accept is not None and not accept(profile)):
+                continue
+            if fmp_symbol_full not in self._full_symbol_cache:
+                self._full_symbol_cache[fmp_symbol_full] = self._populate(profile)
+            if self._full_symbol_cache[fmp_symbol_full] is not None:
+                return self._full_symbol_cache[fmp_symbol_full]
+        return None
 
     def get_full_symbol(self, ticker: Ticker) -> str:
         if ticker.exchange and not self._exchange_suffix_map:

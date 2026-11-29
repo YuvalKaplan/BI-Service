@@ -19,17 +19,21 @@ A line's ticker, first match wins:
      (etf_profile.is_stock_line). An ETF line seen for the first time is registered as one at
      step 4 and counts as a non-stock from the next run;
   3. a line with no symbol and no ISIN: the one company of ours with a listing of that name
-     (index_funds.matched_by_name - "VOLVO AB COMMON STOCK SEK" is AB Volvo) - no FMP call, every
-     run, before the previous holdings: the FMP name search's looser match carried wrong companies
-     over for good ("Vale SA" as Valeo, "U-Haul Holding Co" as Haulotte, "Target Corp" as an OTC
-     Target Group - Nov 2026);
+     (index_funds.matched_by_name - "VOLVO AB COMMON STOCK SEK" is AB Volvo) whose price agrees with
+     the line's (line_price.PriceCheck - names can't tell apart companies of one name: JIG's
+     "TAIWAN SEMICONDUCTOR" at $342 is TSMC's ADR, not 5425.TWO) - no FMP call, every run, before
+     the previous holdings: the FMP name search's looser match carried wrong companies over for
+     good ("Vale SA" as Valeo, "U-Haul Holding Co" as Haulotte, "Target Corp" as an OTC Target
+     Group - Nov 2026);
   4. the same line (symbol, ISIN, CUSIP, name) in the ETF's previous holdings: its ticker - this
-     covers the stocks FMP lists by name only that step 3 can't tell apart;
+     covers the stocks FMP lists by name only that step 3 can't tell apart; a name-only one only
+     while the price check passes it, else it is resolved again at step 5 at once;
   5. a line left unresolved in the previous holdings is tried again only with retry_unresolved (by
      default on the generation day - modules/cron/schedule.py - before the generators); else it is
      resolved from FMP (TickerResolver.resolve_fmp_line: its symbol's profile, else its ISIN, else a
-     verified name search), registering a new ticker with its ESG - the ticker maintenance that
-     follows (profiles, values, masters, style) takes it from there.
+     verified name search whose candidates' profile prices must pass the price check), registering
+     a new ticker with its ESG - the ticker maintenance that follows (profiles, values, masters,
+     style) takes it from there.
 A stock line left unresolved is counted as a private holding (unlisted) when its own lines say so
 (unlisted - CNEQ's VAST Data series, Figure AI): it can never be a best idea, but it isn't a miss
 of ours either; the email lists both.
@@ -51,6 +55,7 @@ from modules.sec.etf_selection import Evaluated, SelectionStats
 from modules.ticker import index_funds
 from modules.ticker import util as tu
 from modules.ticker.index_funds import Listings
+from modules.ticker.line_price import PriceCheck
 from modules.ticker.resolver import TickerResolver
 
 
@@ -80,6 +85,7 @@ class DownloadStats:
     unlisted_weight: dict[str, float] = field(default_factory=dict)     # ETF ticker -> its private holdings' weight (unlisted)
     contracts: dict[int, date] = field(default_factory=dict)  # ETF id -> holdings date showing contracts
     contracts_new: list[str] = field(default_factory=list)   # ETFs whose holdings show contracts for the first time
+    price_rejected: list[str] = field(default_factory=list)  # carried-over name matches the line's price refutes
     selection: SelectionStats | None = None
 
 
@@ -98,27 +104,38 @@ def _previous(etf_id: int, listings: Listings) -> dict[LineKey, int | None]:
 
 
 def _resolve(line: dict, previous: dict[LineKey, int | None], listings: Listings, resolver: TickerResolver,
-             retry: bool) -> tuple[int | None, str]:
+             retry: bool, check: PriceCheck, stats: DownloadStats | None = None) -> tuple[int | None, str]:
     """The line's ticker and how it got it (see the module docstring)."""
     tid = index_funds.matched_ticker_id(line, listings)
     if tid is not None:
         return tid, MATCHED
     if (line.get('weightPercentage') or 0) <= 0 or not etf_profile.is_stock_line(line, None, listings):
         return None, NOT_STOCK
-    tid = index_funds.matched_by_name(line, listings)
+    tid = index_funds.matched_by_name(line, listings, check.company_agrees)
     if tid is not None:
         return tid, MATCHED
     key = _line_key(line)
-    if previous.get(key) is not None:
-        return previous[key], CARRIED
-    if key in previous and not retry:
+    carried = previous.get(key)
+    if carried is not None:
+        # a carried-over name-only match is checked as the own-name match is; one the price refutes
+        # is resolved again from FMP below (not left unresolved until the generation day)
+        if line.get('asset') or line.get('isin') or check.company_agrees(carried, line):
+            return carried, CARRIED
+        if stats is not None:
+            stats.price_rejected.append(f"{line.get('name')} (carried {_label(listings, carried)})")
+    elif key in previous and not retry:
         return None, UNRESOLVED
     try:
-        tid = resolver.resolve_fmp_line(*key)
+        tid = resolver.resolve_fmp_line(*key, accept=lambda profile: check.profile_agrees(profile, line))
     except Exception as e:
         log.record_notice(f"Could not resolve holding line {key}: {e}")
         tid = None
     return tid, RESOLVED if tid is not None else UNRESOLVED
+
+
+def _label(listings: Listings, tid: int) -> str:
+    t = listings.by_id.get(tid)
+    return f"{t.symbol}/{t.exchange}" if t else str(tid)
 
 
 def unlisted(rows: list[dict], outcomes: list[str], listings: Listings) -> set[int]:
@@ -169,7 +186,8 @@ def _fetch(target: Evaluated) -> tuple[Evaluated, list[dict], Exception | None]:
         return target, [], e
 
 
-def _store(target: Evaluated, rows: list[dict], listings: Listings, resolver: TickerResolver, stats: DownloadStats) -> None:
+def _store(target: Evaluated, rows: list[dict], listings: Listings, resolver: TickerResolver, check: PriceCheck,
+           stats: DownloadStats) -> None:
     etf = target.etf
     label = etf.ticker or str(etf.id)
     day = index_funds.holdings_date(rows)
@@ -182,7 +200,7 @@ def _store(target: Evaluated, rows: list[dict], listings: Listings, resolver: Ti
         if etf.contracts_found is None:
             stats.contracts_new.append(label)
     previous = _previous(etf.id, listings)
-    resolved = [_resolve(r, previous, listings, resolver, stats.retry_unresolved) for r in rows]
+    resolved = [_resolve(r, previous, listings, resolver, stats.retry_unresolved, check, stats) for r in rows]
     private = unlisted(rows, [outcome for _, outcome in resolved], listings)
     lines = []
     unresolved_weight = unlisted_weight = 0.0
@@ -231,6 +249,9 @@ def summary(stats: DownloadStats) -> str:
     if stats.contracts_new:
         lines.append(f"- Holdings showing options / equity-linked notes for the first time (out for good): "
                      f"{', '.join(sorted(stats.contracts_new))}")
+    if stats.price_rejected:
+        lines.append(f"- {len(set(stats.price_rejected))} carried-over name match(es) refuted by the line's price, resolved again:")
+        lines += [f"  - {r}" for r in sorted(set(stats.price_rejected))[:10]]
     worst = sorted(stats.unresolved_weight.items(), key=lambda kv: -kv[1])[:5]
     if worst:
         lines.append("- Most unresolved stock weight:")
@@ -260,6 +281,7 @@ def run(as_of: date | None = None, retry_unresolved: bool | None = None) -> Down
         if targets:
             listings = index_funds.our_listings()
             resolver = TickerResolver(TickerResolver.POPULATE_TICKER)
+            check = PriceCheck(listings, today)
             pool = ThreadPoolExecutor(max_workers=config.EtfDownloader.FETCH_WORKERS)
             try:
                 for n, (target, rows, error) in enumerate(pool.map(_fetch, targets), 1):
@@ -270,7 +292,7 @@ def run(as_of: date | None = None, retry_unresolved: bool | None = None) -> Down
                         stats.failed.append(f"{label}: no holdings on FMP")
                     else:
                         try:
-                            _store(target, rows, listings, resolver, stats)
+                            _store(target, rows, listings, resolver, check, stats)
                         except Exception as e:
                             stats.failed.append(f"{label}: {str(e)[:200]}")
                     if n % 50 == 0:
