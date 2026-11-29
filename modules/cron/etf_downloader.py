@@ -18,15 +18,24 @@ A line's ticker, first match wins:
      XLV, a money-market fund), cash, currencies, money-market funds, derivatives by word
      (etf_profile.is_stock_line). An ETF line seen for the first time is registered as one at
      step 4 and counts as a non-stock from the next run;
-  3. the same line (symbol, ISIN, CUSIP, name) in the ETF's previous holdings: its ticker - this
-     covers the stocks FMP lists by name only ("SAMSUNG ELECTRONICS CO"). A line left unresolved
-     there is tried again only with retry_unresolved (by default on the generation day -
-     modules/cron/schedule.py - before the generators);
-  4. resolved from FMP (TickerResolver.resolve_fmp_line: its symbol's profile, else its ISIN, else a
+  3. a line with no symbol and no ISIN: the one company of ours with a listing of that name
+     (index_funds.matched_by_name - "VOLVO AB COMMON STOCK SEK" is AB Volvo) - no FMP call, every
+     run, before the previous holdings: the FMP name search's looser match carried wrong companies
+     over for good ("Vale SA" as Valeo, "U-Haul Holding Co" as Haulotte, "Target Corp" as an OTC
+     Target Group - Nov 2026);
+  4. the same line (symbol, ISIN, CUSIP, name) in the ETF's previous holdings: its ticker - this
+     covers the stocks FMP lists by name only that step 3 can't tell apart;
+  5. a line left unresolved in the previous holdings is tried again only with retry_unresolved (by
+     default on the generation day - modules/cron/schedule.py - before the generators); else it is
+     resolved from FMP (TickerResolver.resolve_fmp_line: its symbol's profile, else its ISIN, else a
      verified name search), registering a new ticker with its ESG - the ticker maintenance that
      follows (profiles, values, masters, style) takes it from there.
+A stock line left unresolved is counted as a private holding (unlisted) when its own lines say so
+(unlisted - CNEQ's VAST Data series, Figure AI): it can never be a best idea, but it isn't a miss
+of ours either; the email lists both.
 """
 import log
+import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -40,13 +49,21 @@ from modules.object.provider_etf_holding import ProviderEtfHolding
 from modules.sec import etf_profile, etf_selection
 from modules.sec.etf_selection import Evaluated, SelectionStats
 from modules.ticker import index_funds
+from modules.ticker import util as tu
 from modules.ticker.index_funds import Listings
 from modules.ticker.resolver import TickerResolver
 
 
 LineKey = tuple[str | None, str | None, str | None, str | None]   # symbol, ISIN, CUSIP, name
 # How a line got its ticker (or didn't), in the summary's order
-MATCHED, CARRIED, RESOLVED, UNRESOLVED, NOT_STOCK = 'matched', 'carried', 'resolved', 'unresolved', 'not_stock'
+MATCHED, CARRIED, RESOLVED, UNRESOLVED, UNLISTED, NOT_STOCK = (
+    'matched', 'carried', 'resolved', 'unresolved', 'unlisted', 'not_stock')
+
+# A private company's shares as funds name them: a share series ("VAST DATA SERIES 'B' PREFERRED",
+# "DATABRICKS, INC. SERIES K"), preferred, a partnership / LLC / public benefit corporation
+# ("2026 VDC LP", "OPEN AI GROUP PBC"); and placeholder identifiers ("DUMMYALG1").
+_PRIVATE_NAME = re.compile(r"\bseries\s+['\"]?[a-z0-9-]+|\bpreferred\b|\bpfd\b|\bpbc\b|\b(?:lp|llc)\b", re.IGNORECASE)
+_PLACEHOLDER_ID = re.compile(r'dummy', re.IGNORECASE)
 
 
 @dataclass
@@ -60,6 +77,7 @@ class DownloadStats:
     lines: int = 0
     outcomes: Counter = field(default_factory=Counter)        # MATCHED ... NOT_STOCK -> lines
     unresolved_weight: dict[str, float] = field(default_factory=dict)   # ETF ticker -> its unresolved stock weight
+    unlisted_weight: dict[str, float] = field(default_factory=dict)     # ETF ticker -> its private holdings' weight (unlisted)
     contracts: dict[int, date] = field(default_factory=dict)  # ETF id -> holdings date showing contracts
     contracts_new: list[str] = field(default_factory=list)   # ETFs whose holdings show contracts for the first time
     selection: SelectionStats | None = None
@@ -87,15 +105,61 @@ def _resolve(line: dict, previous: dict[LineKey, int | None], listings: Listings
         return tid, MATCHED
     if (line.get('weightPercentage') or 0) <= 0 or not etf_profile.is_stock_line(line, None, listings):
         return None, NOT_STOCK
+    tid = index_funds.matched_by_name(line, listings)
+    if tid is not None:
+        return tid, MATCHED
     key = _line_key(line)
-    if key in previous and (previous[key] is not None or not retry):
-        return previous[key], CARRIED if previous[key] is not None else UNRESOLVED
+    if previous.get(key) is not None:
+        return previous[key], CARRIED
+    if key in previous and not retry:
+        return None, UNRESOLVED
     try:
         tid = resolver.resolve_fmp_line(*key)
     except Exception as e:
         log.record_notice(f"Could not resolve holding line {key}: {e}")
         tid = None
     return tid, RESOLVED if tid is not None else UNRESOLVED
+
+
+def unlisted(rows: list[dict], outcomes: list[str], listings: Listings) -> set[int]:
+    """Which of an ETF's unresolved lines (outcomes[i] == UNRESOLVED) are private holdings rather
+    than listed stocks we failed to resolve - lines with no symbol and no ISIN that:
+      - are named as a private company's shares (_PRIVATE_NAME) or carry a placeholder CUSIP;
+      - share their first name word with such a line ("VAST DATA COMMON STOCK" beside "VAST DATA
+        SERIES 'B' PREFERRED");
+      - or carry no CUSIP either and match none of our listings' names (index_funds.names_a_listing
+        - so not "TELE2 AB-B SHS"), in a fund that holds private companies (a line named as
+        their shares) and identifies its listed holdings: its resolved stock lines (not named as
+        private shares - CNEQ's "ANTHROPIC PBC") carry a symbol, ISIN or CUSIP for
+        config.EtfDownloader.UNLISTED_IDENTIFIED_SHARE of their weight (CNEQ's "FIGURE AI",
+        ARKW's "KALSHI INC."). A fund naming some listed stocks only by name (JIG's "EPIROC AB", ABLG)
+        gets none by this rule: a miss of ours must stay counted as one.
+    Read from the lines and our listings alone, no FMP call, so a line carried over unresolved is
+    told apart the same way every day."""
+    def weight(r: dict) -> float:
+        return max(r.get('weightPercentage') or 0, 0)
+
+    resolved = [r for r, o in zip(rows, outcomes)
+                if o in (MATCHED, CARRIED, RESOLVED) and not _PRIVATE_NAME.search(r.get('name') or '')]
+    total = sum(weight(r) for r in resolved)
+    identified = sum(weight(r) for r in resolved if r.get('asset') or r.get('isin') or r.get('securityCusip'))
+    identifies = total > 0 and identified / total >= config.EtfDownloader.UNLISTED_IDENTIFIED_SHARE
+
+    candidates = [i for i, o in enumerate(outcomes) if o == UNRESOLVED and not rows[i].get('asset') and not rows[i].get('isin')]
+
+    def first_word(r: dict) -> str | None:
+        tokens = tu.name_tokens(r.get('name') or '')
+        return tokens[0] if tokens else None
+
+    marked = {i for i in candidates if _PRIVATE_NAME.search(rows[i].get('name') or '')
+              or _PLACEHOLDER_ID.search(rows[i].get('securityCusip') or '')}
+    marked_words = {first_word(rows[i]) for i in marked} - {None}
+    # stock lines only: "DREYFUS INSTITUTIONAL PREFERRED GOVERNMENT MONEY M" is no private company
+    holds_private = bool(marked) or any(o in (MATCHED, CARRIED, RESOLVED) and _PRIVATE_NAME.search(r.get('name') or '')
+                                        and not r.get('asset') and not r.get('isin') for r, o in zip(rows, outcomes))
+    return {i for i in candidates if i in marked or first_word(rows[i]) in marked_words
+            or (holds_private and identifies and not rows[i].get('securityCusip')
+                and not index_funds.names_a_listing(rows[i], listings))}
 
 
 def _fetch(target: Evaluated) -> tuple[Evaluated, list[dict], Exception | None]:
@@ -118,14 +182,19 @@ def _store(target: Evaluated, rows: list[dict], listings: Listings, resolver: Ti
         if etf.contracts_found is None:
             stats.contracts_new.append(label)
     previous = _previous(etf.id, listings)
+    resolved = [_resolve(r, previous, listings, resolver, stats.retry_unresolved) for r in rows]
+    private = unlisted(rows, [outcome for _, outcome in resolved], listings)
     lines = []
-    unresolved_weight = 0.0
-    for r in rows:
-        tid, outcome = _resolve(r, previous, listings, resolver, stats.retry_unresolved)
+    unresolved_weight = unlisted_weight = 0.0
+    for i, (r, (tid, outcome)) in enumerate(zip(rows, resolved)):
+        if i in private:
+            outcome = UNLISTED
         stats.outcomes[outcome] += 1
         weight = (r['weightPercentage'] / 100) if r.get('weightPercentage') is not None else None
         if outcome == UNRESOLVED and weight:
             unresolved_weight += weight
+        elif outcome == UNLISTED and weight:
+            unlisted_weight += weight
         lines.append(ProviderEtfHolding(
             id=None, created_at=None, provider_etf_id=etf.id,
             holding_date=datetime.combine(day, datetime.min.time()), ticker_id=tid,
@@ -139,6 +208,8 @@ def _store(target: Evaluated, rows: list[dict], listings: Listings, resolver: Ti
     stats.lines += len(lines)
     if unresolved_weight > 0:
         stats.unresolved_weight[label] = unresolved_weight
+    if unlisted_weight > 0:
+        stats.unlisted_weight[label] = unlisted_weight
 
 
 def summary(stats: DownloadStats) -> str:
@@ -154,6 +225,7 @@ def summary(stats: DownloadStats) -> str:
         f"  - {stats.outcomes[CARRIED]:,} carried over",
         f"  - {stats.outcomes[RESOLVED]:,} resolved from FMP",
         f"  - {stats.outcomes[UNRESOLVED]:,} stock line(s) unresolved",
+        f"  - {stats.outcomes[UNLISTED]:,} private holding(s) - unlisted",
         f"  - {stats.outcomes[NOT_STOCK]:,} not stocks",
     ]
     if stats.contracts_new:
@@ -163,6 +235,10 @@ def summary(stats: DownloadStats) -> str:
     if worst:
         lines.append("- Most unresolved stock weight:")
         lines += [f"  - {t} {w:.1%}" for t, w in worst]
+    most_private = sorted(stats.unlisted_weight.items(), key=lambda kv: -kv[1])[:5]
+    if most_private:
+        lines.append("- Most private holdings' weight (unlisted):")
+        lines += [f"  - {t} {w:.1%}" for t, w in most_private]
     return "\n".join(lines)
 
 

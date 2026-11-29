@@ -134,9 +134,9 @@ Anything unknown fails its rule; the sector, coverage, global stock-count and eq
 
 - by its symbol, but only when the security behind that symbol agrees with the line's ISIN / CUSIP or name (a holding's symbol can belong to a different security elsewhere);
 - else by ISIN;
-- else by name, accepting a candidate only when every meaningful word of the shorter name matches the longer one – never on a single shared word.
+- else by name – a line a fund lists by name alone is first matched to a company already in our data whose name has exactly the same words, once the line's own additions are taken out ("common stock", the share class, the currency); otherwise a name search accepts a candidate only when every meaningful word of the shorter name matches the longer one – never on a single shared word – preferring one of exactly the same name and a listing that still trades.
 
-Lines that aren't stocks are recognised and excluded from the calculation: cash and sweeps, currencies and FX legs, money-market and other funds, derivatives and options, bonds, equity-linked notes (which often carry their issuer's symbol – an ELN on JPMorgan is not JPMorgan stock), rights, warrants and private holdings.
+Lines that aren't stocks are recognised and excluded from the calculation: cash and sweeps, currencies and FX legs, money-market and other funds, derivatives and options, bonds, equity-linked notes (which often carry their issuer's symbol – an ELN on JPMorgan is not JPMorgan stock), rights, warrants and private holdings. Shares of private companies that a fund lists without any identifier (a share series, preferred stock, a partnership – or, in a fund that identifies all its listed holdings, any such line no listed company is named like) are counted apart: they can never be best ideas, and the fund's other holdings are weighted over its listed part.
 
 **Duplicate lines.** When a fund lists the same company on several lines (separate lots), they are summed when they imply the same share price; when the prices disagree they are most likely different securities mis-identified as one, and that company is **quarantined** – left out for that fund that week – rather than risk a wrong weight.
 

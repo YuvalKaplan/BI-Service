@@ -37,6 +37,7 @@ from modules.object.market_breakpoint import MarketBreakpoint
 from modules.object.ticker import Ticker
 from modules.object.universe_etf_holding import UniverseEtfHolding
 from modules.ticker import company
+from modules.ticker import util as tu
 from modules.ticker.resolver import FUND_REASONS, TickerResolver
 
 US = company.US
@@ -59,6 +60,7 @@ class Listings:
     company_of: dict[int, int]            # listing id -> company id
     members: dict[int, list[Ticker]]      # company id -> its listings
     funds: set[str] = field(default_factory=set)   # FMP full symbols, ISINs, CUSIPs of the tickers FMP calls a fund / ETF
+    by_name_token: dict[str, set[int]] = field(default_factory=dict)   # name token (util.name_tokens) -> listing ids
 
 
 @dataclass
@@ -80,8 +82,12 @@ def our_listings() -> Listings:
     for t in valid:
         members[company_of[t.id]].append(t)
     funds = {k for t in all_t if t.invalid in FUND_REASONS for k in (resolver.get_full_symbol(t), t.isin, t.cusip) if k}
+    by_name_token: dict[str, set[int]] = defaultdict(set)
+    for t in valid:
+        for tok in tu.name_tokens(t.name or ''):
+            by_name_token[tok].add(t.id)
     return Listings(by_id=by_id, by_sym=by_sym, by_isin=by_isin, by_cusip=by_cusip, company_of=company_of, members=members,
-                    funds=funds)
+                    funds=funds, by_name_token=dict(by_name_token))
 
 
 def matched_listings(line: dict, ls: Listings) -> set[int]:
@@ -109,6 +115,31 @@ def matched_ticker_id(line: dict, ls: Listings) -> int | None:
         return min(by_symbol)
     companies = {ls.company_of[tid] for tid in matched_listings(line, ls)}
     return next(iter(companies)) if len(companies) == 1 else None
+
+
+def matched_by_name(line: dict, ls: Listings) -> int | None:
+    """The company a holding line with no symbol and no ISIN is by its name alone, among our valid
+    listings: one company with a listing of the same name (util.names_equal - stricter than the
+    FMP name search's names_match, as nothing verifies it after), else none (two companies of
+    that name: "ICON PLC" is ICON plc or iCon Group). No FMP call - FMP's name search misses
+    names our listings carry ("L'Oreal SA" searches for "oreal")."""
+    if line.get('asset') or line.get('isin') or not line.get('name') or company.is_instrument_line(line.get('name')):
+        return None
+    name = line['name']
+    tokens = tu.name_tokens(tu.holding_line_name(name))
+    candidates = {tid for tok in tokens for tid in ls.by_name_token.get(tok, ())}
+    companies = {ls.company_of[tid] for tid in candidates if tu.names_equal(name, ls.by_id[tid].name or '')}
+    return next(iter(companies)) if len(companies) == 1 else None
+
+
+def names_a_listing(line: dict, ls: Listings) -> bool:
+    """Whether a holding line's name (as its company's, util.holding_line_name) matches any of our
+    valid listings' loosely (util.names_match) - a listed company's line, even one we can't tell
+    apart from another of that name."""
+    name = tu.holding_line_name(line.get('name') or '')
+    tokens = tu.name_tokens(name)
+    return any(tu.names_match(name, tu.holding_line_name(ls.by_id[tid].name or ''))
+               for tid in {tid for tok in tokens for tid in ls.by_name_token.get(tok, ())})
 
 
 def _free_float(cid: int, ls: Listings) -> float | None:
