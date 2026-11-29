@@ -90,13 +90,15 @@ class TickerResolver:
         ISIN (else the CUSIP) agrees, or with neither on both sides the names match (a fund's
         symbol can be another company's: FAB, First Abu Dhabi Bank, is a First Trust fund on
         FMP). Else the ISIN is searched, else the name (a verified name search - FMP lists some
-        stocks by name only, e.g. "SAMSUNG ELECTRONICS CO"), each candidate's profile only
-        taken when `accept` (profile -> bool) takes it - the holdings download's price check
-        (line_price.PriceCheck.profile_agrees): names can't tell apart companies of one name.
+        stocks by name only, e.g. "SAMSUNG ELECTRONICS CO"). A profile matched by name alone (the
+        symbol's, or each name-search candidate's) is only taken when `accept` (profile -> bool)
+        takes it - the holdings download's price check (line_price.PriceCheck.profile_agrees):
+        names can't tell apart companies of one name, nor a bare symbol another market's company.
         """
         if symbol:
             profile = self._fmp_profile(symbol)
-            if profile is not None and self._same_security(profile, isin, cusip, name):
+            how = self._same_security(profile, isin, cusip, name) if profile is not None else None
+            if how == self.BY_IDENTIFIER or (how == self.BY_NAME and (accept is None or accept(profile))):
                 if symbol not in self._full_symbol_cache:
                     self._full_symbol_cache[symbol] = self._populate(profile)
                 return self._full_symbol_cache[symbol]
@@ -112,13 +114,20 @@ class TickerResolver:
             self._profile_cache[symbol] = profile if isinstance(profile, dict) else None
         return self._profile_cache[symbol]
 
+    # How an FMP profile is the line's security (_same_security)
+    BY_IDENTIFIER, BY_NAME = 'identifier', 'name'
+
     @staticmethod
-    def _same_security(profile: dict, isin: str | None, cusip: str | None, name: str | None) -> bool:
+    def _same_security(profile: dict, isin: str | None, cusip: str | None, name: str | None) -> str | None:
+        """How the profile is the line's security: BY_IDENTIFIER (its ISIN, else its CUSIP, agrees),
+        BY_NAME (neither on both sides, and the names match or one is missing), else None."""
         if isin and profile.get('isin'):
-            return profile['isin'] == isin
+            return TickerResolver.BY_IDENTIFIER if profile['isin'] == isin else None
         if cusip and profile.get('cusip'):
-            return profile['cusip'] == cusip
-        return not name or not profile.get('companyName') or tu.names_match(tu.holding_line_name(name), profile['companyName'])
+            return TickerResolver.BY_IDENTIFIER if profile['cusip'] == cusip else None
+        if not name or not profile.get('companyName') or tu.names_match(tu.holding_line_name(name), profile['companyName']):
+            return TickerResolver.BY_NAME
+        return None
 
     def _resolve_by_name(self, name: str, accept: Callable[[dict], bool] | None = None) -> Any:
         """A verified name search on the line's name as its company's (util.holding_line_name),

@@ -12,7 +12,11 @@ again on the new holdings.
 A line's ticker, first match wins:
   1. one of our tickers by FMP symbol, ISIN or CUSIP (index_funds.matched_ticker_id) - no FMP call;
      never for a note, option, right or warrant described as one (company.is_instrument_line:
-     "JPMORGAN CHASE ELN 08/27" carries JPM's symbol, "Alphabet Inc 6.25% 05/15/2029" GOOGL's);
+     "JPMORGAN CHASE ELN 08/27" carries JPM's symbol, "Alphabet Inc 6.25% 05/15/2029" GOOGL's).
+     FMP maps some lines to another company and gives them its symbol, ISIN and CUSIP (PIEQ's
+     "ERSTE GROUP BANK AG" as Emergent BioSolutions' EBS): a match whose company isn't named like
+     the line at all (index_funds.names_agree) and that the price check refutes is misidentified,
+     and the line goes on by its name alone (line_price.name_only) - steps 3 to 5;
   2. none for a line that isn't a stock or has no positive weight (a short or an accrual): those
      instrument lines, a fund or ETF FMP knows (one of our tickers marked invalid as one - MAGS,
      XLV, a money-market fund), cash, currencies, money-market funds, derivatives by word
@@ -26,12 +30,13 @@ A line's ticker, first match wins:
      good ("Vale SA" as Valeo, "U-Haul Holding Co" as Haulotte, "Target Corp" as an OTC Target
      Group - Nov 2026);
   4. the same line (symbol, ISIN, CUSIP, name) in the ETF's previous holdings: its ticker - this
-     covers the stocks FMP lists by name only that step 3 can't tell apart; a name-only one only
-     while the price check passes it, else it is resolved again at step 5 at once;
+     covers the stocks FMP lists by name only that step 3 can't tell apart; checked as step 1 / 3
+     match (_agrees), else resolved again at step 5 at once;
   5. a line left unresolved in the previous holdings is tried again only with retry_unresolved (by
      default on the generation day - modules/cron/schedule.py - before the generators); else it is
-     resolved from FMP (TickerResolver.resolve_fmp_line: its symbol's profile, else its ISIN, else a
-     verified name search whose candidates' profile prices must pass the price check), registering
+     resolved from FMP (TickerResolver.resolve_fmp_line: its symbol's profile when its ISIN / CUSIP
+     agree, or its name and the price check, else its ISIN, else a verified name search whose
+     candidates' profile prices must pass the price check), registering
      a new ticker with its ESG - the ticker maintenance that follows (profiles, values, masters,
      style) takes it from there.
 A stock line left unresolved is counted as a private holding (unlisted) when its own lines say so
@@ -52,7 +57,7 @@ from modules.object.batch_run import BatchRun
 from modules.object.provider_etf_holding import ProviderEtfHolding
 from modules.sec import etf_profile, etf_selection
 from modules.sec.etf_selection import Evaluated, SelectionStats
-from modules.ticker import index_funds
+from modules.ticker import index_funds, line_price
 from modules.ticker import util as tu
 from modules.ticker.index_funds import Listings
 from modules.ticker.line_price import PriceCheck
@@ -85,7 +90,8 @@ class DownloadStats:
     unlisted_weight: dict[str, float] = field(default_factory=dict)     # ETF ticker -> its private holdings' weight (unlisted)
     contracts: dict[int, date] = field(default_factory=dict)  # ETF id -> holdings date showing contracts
     contracts_new: list[str] = field(default_factory=list)   # ETFs whose holdings show contracts for the first time
-    price_rejected: list[str] = field(default_factory=list)  # carried-over name matches the line's price refutes
+    price_rejected: list[str] = field(default_factory=list)  # carried-over tickers the price check refutes
+    misidentified: list[str] = field(default_factory=list)   # lines FMP gave another company's symbol / ISIN / CUSIP
     selection: SelectionStats | None = None
 
 
@@ -103,32 +109,54 @@ def _previous(etf_id: int, listings: Listings) -> dict[LineKey, int | None]:
     return out
 
 
+def _identified(line: dict) -> bool:
+    return bool(line.get('asset') or line.get('isin'))
+
+
+def _agrees(line: dict, tid: int, listings: Listings, check: PriceCheck) -> bool:
+    """Whether ticker `tid` stands as the line's: a line FMP identifies (a symbol or an ISIN)
+    unless its name isn't the company's at all (index_funds.names_agree) and the price check
+    refutes it - FMP maps some lines to another company with that company's identifiers; a line
+    with neither (the name and perhaps a CUSIP) only while the price check passes it."""
+    if _identified(line):
+        return index_funds.names_agree(line, tid, listings) or check.company_agrees(tid, line)
+    return check.company_agrees(tid, line)
+
+
 def _resolve(line: dict, previous: dict[LineKey, int | None], listings: Listings, resolver: TickerResolver,
              retry: bool, check: PriceCheck, stats: DownloadStats | None = None) -> tuple[int | None, str]:
     """The line's ticker and how it got it (see the module docstring)."""
+    key = _line_key(line)
     tid = index_funds.matched_ticker_id(line, listings)
     if tid is not None:
-        return tid, MATCHED
+        if _agrees(line, tid, listings, check):
+            return tid, MATCHED
+        # misidentified: FMP's symbol / ISIN / CUSIP are another company's - only the name is the
+        # fund's ("ERSTE GROUP BANK AG" with Emergent BioSolutions' EBS and ISIN), so it is resolved
+        # by that name alone (the previous holdings still by the line's full key)
+        if stats is not None:
+            stats.misidentified.append(f"{line.get('name')} (not {_label(listings, tid)})")
+        line = line_price.name_only(line)
     if (line.get('weightPercentage') or 0) <= 0 or not etf_profile.is_stock_line(line, None, listings):
         return None, NOT_STOCK
     tid = index_funds.matched_by_name(line, listings, check.company_agrees)
     if tid is not None:
         return tid, MATCHED
-    key = _line_key(line)
     carried = previous.get(key)
     if carried is not None:
-        # a carried-over name-only match is checked as the own-name match is; one the price refutes
-        # is resolved again from FMP below (not left unresolved until the generation day)
-        if line.get('asset') or line.get('isin') or check.company_agrees(carried, line):
+        # a carried-over ticker is checked as a match is; one refuted is resolved again from FMP
+        # below (not left unresolved until the generation day)
+        if _agrees(line, carried, listings, check):
             return carried, CARRIED
         if stats is not None:
             stats.price_rejected.append(f"{line.get('name')} (carried {_label(listings, carried)})")
     elif key in previous and not retry:
         return None, UNRESOLVED
+    fmp_key = _line_key(line)
     try:
-        tid = resolver.resolve_fmp_line(*key, accept=lambda profile: check.profile_agrees(profile, line))
+        tid = resolver.resolve_fmp_line(*fmp_key, accept=lambda profile: check.profile_agrees(profile, line))
     except Exception as e:
-        log.record_notice(f"Could not resolve holding line {key}: {e}")
+        log.record_notice(f"Could not resolve holding line {fmp_key}: {e}")
         tid = None
     return tid, RESOLVED if tid is not None else UNRESOLVED
 
@@ -249,8 +277,12 @@ def summary(stats: DownloadStats) -> str:
     if stats.contracts_new:
         lines.append(f"- Holdings showing options / equity-linked notes for the first time (out for good): "
                      f"{', '.join(sorted(stats.contracts_new))}")
+    if stats.misidentified:
+        lines.append(f"- {len(set(stats.misidentified))} line(s) with another company's symbol / ISIN (name and price disagree), "
+                     f"resolved by name:")
+        lines += [f"  - {r}" for r in sorted(set(stats.misidentified))[:10]]
     if stats.price_rejected:
-        lines.append(f"- {len(set(stats.price_rejected))} carried-over name match(es) refuted by the line's price, resolved again:")
+        lines.append(f"- {len(set(stats.price_rejected))} carried-over ticker(s) refuted by the line's price, resolved again:")
         lines += [f"  - {r}" for r in sorted(set(stats.price_rejected))[:10]]
     worst = sorted(stats.unresolved_weight.items(), key=lambda kv: -kv[1])[:5]
     if worst:

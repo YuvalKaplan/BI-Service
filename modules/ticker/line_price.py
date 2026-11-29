@@ -38,6 +38,13 @@ def implied_price(line: dict) -> float | None:
     return mv / shares if mv and shares and mv > 0 and shares > 0 else None
 
 
+def name_only(line: dict) -> dict:
+    """The line without FMP's symbol, ISIN and CUSIP - for a misidentified line (FMP mapped the
+    fund's line to another company and gave it that company's identifiers: only its name is the
+    fund's), resolved by its name alone."""
+    return {**line, 'asset': None, 'isin': None, 'securityCusip': None}
+
+
 def quote_ratio(ours: float, theirs: float, minor_units: bool) -> float:
     """How far apart two prices of a share are (>= 1) - ours, with minor_units, in the quote unit
     closest to theirs."""
