@@ -137,6 +137,9 @@ class EtfDownloader:
     PRICE_TOLERANCE = 1.5
     PRICE_LOOKBACK_DAYS = 14    # a listing with no stored price this recent can't refute a match
     FX_LOOKBACK_DAYS = 7        # the latest FX rate to USD within this many days
+    # A line matched by symbol / ISIN / CUSIP is checked too when its name isn't its company's at all:
+    # first words agreeing as a prefix this long or longer ("ADV" / "Advanced") keep the match
+    NAME_PREFIX_MIN = 3
 
 
 class Holdings:

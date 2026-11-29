@@ -118,6 +118,31 @@ def matched_ticker_id(line: dict, ls: Listings) -> int | None:
     return next(iter(companies)) if len(companies) == 1 else None
 
 
+def names_agree(line: dict, tid: int, ls: Listings) -> bool:
+    """Whether a holding line's name (as its company's, util.holding_line_name) could be the
+    company of ticker `tid`: it matches one of its valid listings' names (util.names_match), or
+    agrees on the first word - one a prefix of the other, abbreviations included ("ADV MICRO
+    DEVICE" is Advanced Micro Devices, "SWATCH GROUP AG/THE CHF 0.45" The Swatch Group) - or either
+    has none. Loose on purpose: only a name of another company altogether ("ERSTE GROUP BANK AG" on
+    Emergent BioSolutions) lets the price check refute an identifier match."""
+    name = tu.holding_line_name(line.get('name') or '')
+    tokens = tu.name_tokens(name)
+    cid = ls.company_of.get(tid, tid)
+    members = ls.members.get(cid) or [t for t in [ls.by_id.get(tid)] if t]
+    names = [tu.holding_line_name(t.name) for t in members if t.name]
+    if not tokens or not names:
+        return True
+
+    def first_word(other: str) -> bool:
+        theirs = tu.name_tokens(other)
+        if not theirs:
+            return True
+        short, long_ = sorted((tokens[0], theirs[0]), key=len)
+        return len(short) >= config.EtfDownloader.NAME_PREFIX_MIN and long_.startswith(short)
+
+    return any(tu.names_match(name, n) or first_word(n) for n in names)
+
+
 def matched_by_name(line: dict, ls: Listings, agrees: Callable[[int, dict], bool] | None = None) -> int | None:
     """The company a holding line with no symbol and no ISIN is by its name alone, among our valid
     listings: one company with a listing of the same name (util.names_equal - stricter than the

@@ -132,7 +132,7 @@ Anything unknown fails its rule; the sector, coverage, global stock-count and eq
 
 **Identifying each line.** Every holding line is matched to a company:
 
-- by its symbol, but only when the security behind that symbol agrees with the line's ISIN / CUSIP or name (a holding's symbol can belong to a different security elsewhere);
+- by its symbol, but only when the security behind that symbol agrees with the line's ISIN / CUSIP or name (a holding's symbol can belong to a different security elsewhere). The data feed sometimes maps a fund's line to another company altogether, giving it that company's symbol and identifiers; only the name is still the fund's. A match whose company bears no resemblance to the line's name, and whose price the line's own price per share refutes (below), is set aside and the line identified by its name instead;
 - else by ISIN;
 - else by name – a line a fund lists by name alone is first matched to a company already in our data whose name has exactly the same words, once the line's own additions are taken out ("common stock", the share class, the currency); otherwise a name search accepts a candidate only when every meaningful word of the shorter name matches the longer one – never on a single shared word – preferring one of exactly the same name and a listing that still trades. Either way, a name match must also agree with the line's own price per share (its market value over its share count, in dollars): within 1.5 times the latest price of one of the company's listings, converted to dollars – two companies can share a name (a $342 "Taiwan Semiconductor" line is TSMC's ADR, not a $2 Taiwanese namesake), and a match the price refutes is rejected for the next candidate. A depositary receipt's price is a multiple of the share's, so a receipt, or a listing away from the company's home market, can confirm a match but not refute it; a company with no recent price can't be checked and is accepted.
 
@@ -461,7 +461,7 @@ A **simulation** replays the same rules week by week over the holdings collected
 | Benchmark coverage | ≥ 70% to enter / ≥ 65% to stay (global: in each region) |
 | Equal weighting | Excluded when the fund says it weights equally and its 90th-percentile position is under 2× its 10th-percentile one |
 | Holdings freshness | Latest holdings ≤ 14 days old |
-| Name-only holding lines: price check | Within 1.5× of the latest price of one of the company's listings |
+| Holding-line price check (lines listed by name only, or named unlike the matched company) | Within 1.5× of the latest price of one of the company's listings |
 
 ### Company data and large cap
 

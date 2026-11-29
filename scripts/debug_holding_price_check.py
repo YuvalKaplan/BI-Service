@@ -1,21 +1,24 @@
 """
-Read-only report of the holdings download's price check on name matches (modules/ticker/line_price.py,
+Read-only report of the holdings download's price check (modules/ticker/line_price.py,
 modules/cron/etf_downloader.py): over each active or pending ETF's latest holdings,
 
   - the stored name-only resolutions (lines with no symbol and no ISIN that carry a ticker): how
     many the check rejects - the next download resolves them again - and, for each rejected one,
     the company our own listings now give by name with the check (index_funds.matched_by_name)
     and the first FMP name-search candidate whose profile passes it (FMP calls, nothing stored);
-  - a control: the lines resolved by symbol or ISIN (their ticker is right by identifier), checked
-    the same way - any rejected there is the check's own error (a quote unit, an ADR ratio, a stale
-    price), not a wrong match.
+  - the lines with a symbol or ISIN: FMP sometimes maps a fund's line to another company and gives
+    it that company's symbol, ISIN and CUSIP - only the name is the fund's (PIEQ's "ERSTE GROUP BANK
+    AG" carries Emergent BioSolutions' EBS and ISIN). A ticker whose company isn't named like the
+    line (index_funds.names_agree) and that the price check refutes is misidentified: the download
+    resolves the line by its name alone (line_price.name_only) - shown with what our listings give
+    by name and the FMP name-search candidates, as for the name-only lines.
 
 Database: SELECTs only. FMP: FX rates, and name searches / profiles for the rejected lines.
-Writes .output/name_price_check.csv.
+Writes .output/name_price_check.csv and .output/symbol_price_check.csv.
 
 Usage:
-    python scripts/debug_name_price_check.py --dev
-    python scripts/debug_name_price_check.py --prod
+    python scripts/debug_holding_price_check.py --dev
+    python scripts/debug_holding_price_check.py --prod
 """
 import atexit
 import csv
@@ -23,6 +26,7 @@ import os
 from collections import Counter
 from modules import config
 from modules.core.db import db_pool_instance
+from modules.cron import etf_downloader
 from modules.object.exit import cleanup
 from modules.ticker import index_funds, line_price
 from modules.ticker import util as tu
@@ -31,6 +35,7 @@ from modules.ticker.resolver import TickerResolver
 atexit.register(cleanup)
 
 OUTPUT = os.path.join('.output', 'name_price_check.csv')
+OUTPUT_SYMBOL = os.path.join('.output', 'symbol_price_check.csv')
 FMP_LOOKUP = True   # look up the rejected lines' FMP name-search candidates (a few calls each)
 
 
@@ -81,19 +86,26 @@ if __name__ == '__main__':
         return ' '.join(tried)
 
     named, control = Counter(), Counter()
-    control_rejected: list[tuple] = []
+    control_rejected: list[list] = []
     out = []
     for etf, tid, symbol, name, isin, cusip, weight, shares, mv in rows:
         line = {'asset': symbol, 'name': name, 'isin': isin, 'securityCusip': cusip, 'sharesNumber': shares, 'marketValue': mv}
         price = line_price.implied_price(line)
         ratios = check.company_ratios(tid, price) if price else []
         ratio = min(r for r, _ in ratios) if ratios else None
-        rejected = not check.company_agrees(tid, line)
         if symbol or isin:
+            if index_funds.names_agree(line, tid, listings):
+                control['names agree'] += 1
+                continue
             control[bucket(ratio)] += 1
-            if rejected:
-                control_rejected.append((etf, symbol, isin, name, price, ratio, label(tid)))
+            if not etf_downloader._agrees(line, tid, listings, check):
+                by_name = line_price.name_only(line)
+                now = index_funds.matched_by_name(by_name, listings, check.company_agrees)
+                control_rejected.append([etf, symbol, isin, cusip, name, weight, round(price, 4) if price else None,
+                                         label(tid), round(ratio, 3) if ratio else None, label(now),
+                                         fmp_pick(by_name) if FMP_LOOKUP and now is None else ''])
             continue
+        rejected = not etf_downloader._agrees(line, tid, listings, check)
         named[bucket(ratio)] += 1
         invalid = tid not in listings.company_of
         out.append([etf, name, cusip, weight, round(price, 4) if price else None,
@@ -108,6 +120,11 @@ if __name__ == '__main__':
         w.writerow(['etf', 'name', 'cusip', 'weight', 'implied_price_usd', 'stored_ticker', 'price_ratio', 'rejected',
                     'own_name_match_now', 'fmp_candidate_passing'])
         w.writerows(sorted(out, key=lambda r: (not r[7], r[1] or '')))
+    with open(OUTPUT_SYMBOL, 'w', newline='', encoding='utf-8') as f:
+        w = csv.writer(f)
+        w.writerow(['etf', 'symbol', 'isin', 'cusip', 'name', 'weight', 'implied_price_usd', 'stored_ticker', 'price_ratio',
+                    'own_name_match_now', 'fmp_candidate_passing'])
+        w.writerows(sorted(control_rejected, key=lambda r: -(r[5] or 0)))
 
     order = ['<= 1.05', '<= 1.15', '<= 1.5', '<= 2', '<= 5', '> 5', 'no price']
     total = sum(named.values())
@@ -125,10 +142,12 @@ if __name__ == '__main__':
     for r in stale:
         print(f"  {r[0]:6s} {r[1][:34]:34s} ${r[4]:<10} stored {r[5][:60]}"
               f"\n         own-name now: {r[8] or '-'} | FMP: {r[9] or '-'}")
-    print(f"\nControl - lines resolved by symbol or ISIN: {sum(control.values())}")
-    for b in order:
-        print(f"  {b:9s} {control[b]:5d}")
-    print(f"Control lines the check would reject: {len(control_rejected)}")
-    for etf, symbol, isin, name, price, ratio, lab in sorted(control_rejected, key=lambda x: -x[5])[:40]:
-        print(f"  {etf:6s} {(symbol or '-'):10.10s} {(name or '-')[:30]:30s} ${price:<10.4f} x{(ratio or 0):<8.2f} {lab[:50]}")
-    print(f"\nAll name-only lines in {OUTPUT}")
+    print(f"\nLines with a symbol or ISIN: {sum(control.values())}")
+    for b in ['names agree'] + order:
+        print(f"  {b:22s} {control[b]:6d}")
+    print(f"Names disagree and the price refutes - misidentified, resolved by name: {len(control_rejected)} line(s), "
+          f"{sum(r[5] or 0 for r in control_rejected):.2%} summed line weight")
+    for r in sorted(control_rejected, key=lambda r: -(r[8] or 0)):
+        print(f"  {r[0]:6s} {(r[1] or '-'):10.10s} {(r[4] or '-')[:30]:30s} ${r[6]:<10} x{(r[8] or 0):<9.2f} stored {r[7][:40]}"
+              f"\n         now: {r[9] or '-'}" + (f" | FMP: {r[10]}" if r[10] else ''))
+    print(f"\nName-only lines in {OUTPUT}, rejected symbol lines in {OUTPUT_SYMBOL}")
