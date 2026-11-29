@@ -114,17 +114,21 @@ class TickerResolver:
             return profile['isin'] == isin
         if cusip and profile.get('cusip'):
             return profile['cusip'] == cusip
-        return not name or not profile.get('companyName') or tu.names_match(name, profile['companyName'])
+        return not name or not profile.get('companyName') or tu.names_match(tu.holding_line_name(name), profile['companyName'])
 
     def _resolve_by_name(self, name: str) -> Any:
+        """A verified name search on the line's name as its company's (util.holding_line_name),
+        the first of config.Resolver.NAME_CANDIDATES matching listings that is valid - FMP's
+        first answer is often a dead line (Lenovo's LEN.SW, Unilever's UNLYD)."""
         if name in self._name_cache:
             return self._name_cache[name]
         result = None
-        fmp_symbol_full = tu.resolve_ticker_from_alt_data(isin=None, name=name)
-        if fmp_symbol_full:
+        for fmp_symbol_full in tu.name_search_candidates(tu.holding_line_name(name))[:config.Resolver.NAME_CANDIDATES]:
             profile = self._fmp_profile(fmp_symbol_full)
             if profile is not None:
                 result = self._populate(profile)
+                if result is not None:
+                    break
         self._name_cache[name] = result
         return result
 

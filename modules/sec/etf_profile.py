@@ -78,19 +78,31 @@ _OPTION_INCOME_NAME = re.compile(r'covered call|options? income|premium income|b
 # described as such ("ELN", "6.25%", "C @ 390") are company.is_instrument_line, checked first.
 # Never "fund" or "trust": Nippon Building Fund and Northern Trust are stocks. Stocks FMP lists by
 # name only (JADE's Samsung, SK Hynix, Bajaj Finance: no symbol, ISIN or CUSIP) are everything else.
+# Also FX forward and spot legs as funds name them ("KRW/USD FWD 20111018 USD", "USDTWD", "USD/HKD
+# SPT" - EMEQ's were 17% of its weight), contracts for difference ("HDFC BANK LIMITED CITI ICG
+# CFD"), index futures by contract month and date ("IBEX 35 INDX FUTR DEC26 XMRV 20261218"), a
+# fund's own ETF subsidiaries ("ARK BITCOIN ETF HOLDCO"), money-market ("DREY INST PREF GOV MM
+# INS") and collateral ("JH CTF", John Hancock's collateral trust) funds.
+_CURRENCY_CODES = ('usd|eur|gbp|jpy|chf|cad|aud|nzd|hkd|sgd|cny|cnh|inr|krw|twd|sek|nok|dkk|brl|ils|aed|thb|zar|mxn'
+                   '|sar|qar|kwd|idr|myr|php|pln|huf|czk|try|egp|vnd|clp|cop|pen|kzt')
 _NON_STOCK_NAME = re.compile(
     r'\bcash\b|^cash[a-z]{3}$|^[a-z]{3}_cash$|\bcsh\b|money market|\bmmf\b|\bmmkt\b|\bliquidity fund\b|\bsweep\b|\bstif\b'
     r'|\b(?:prime|government|govt|treasury) money\b|\bmoney portfolio\b|\bgovt\b|\b(?:u\.?s\.?|preferred) government\b'
     r'|\bgovernment (?:mm|portfolio)\b|\binstl\b|\binstitutional funds?\b|securities lending'
     r'|treasury|\btrsr?y\b|\bt-?bills?\b|\bbills?\b|\bnotes?\b|\bbonds?\b'
-    r'|\bfutures?\b|\bfut\b|\bfut(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\d{2}\b|\bemini?\b'
-    r'|\boptions?\b|\bcall\b|\bput\b|\bswaps?\b|\bforwards?\b|\bfx\b|\brepo\b'
+    r'|\b(?:gov|govt|treas|prime|inst)\b.*\bmm\b|^jh ctf$'
+    r'|\bfutures?\b|\bfut\b|\bfutr\b|\bfut(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\d{2}\b|\bemini?\b'
+    r'|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\d{2}\b.*\b20\d{6}$'
+    r'|\boptions?\b|\bcall\b|\bput\b|\bswaps?\b|\bforwards?\b|\bfwd\b|\bspt\b|\bcfd\b|\bfx\b|\brepo\b|\betfs?\b'
     r'|receivable|payable|pending dividends?|\bmargin\b|collateral|\bdeposits?\b|\bbalance with\b'
     r'|net (?:other|current) assets|other assets|\bliabilities\b'
-    r'|\b(us|u\.s\.|canadian|australian|hong kong|singapore|new zealand|taiwan) dollars?\b|\beuro\b|pound sterling'
-    r'|\bbritish pounds?\b|\bjapanese yen\b|\byen\b|\bkron[ae]\b|swiss franc|\bwon\b|\brupees?\b|\byuan\b|renminbi'
-    r'|\bpesos?\b|\bbrazilian real\b|\bshekel\b|\bsheqel\b|\bdirham\b|\bbaht\b'
-    r'|^(?:usd|eur|gbp|jpy|chf|cad|aud|nzd|hkd|sgd|cny|cnh|inr|krw|twd|sek|nok|dkk|brl|ils|aed|thb|zar|mxn)$'
+    r'|\b(us|u\.s\.|united states|canadian|australian|hong kong|singapore|new zealand|(?:new )?taiwan(?: new)?) dollars?\b'
+    r'|\beuro\b|pound sterling|\b(?:uk|british) pounds?\b|\begyptian pound\b'
+    r'|\bjapanese yen\b|\byen\b|\bkron[ae]\b|swiss franc|\bwon\b|\brupees?\b|\brupiah\b|\byuan\b|renminbi'
+    r'|\bpesos?\b|\bbrazilian real\b|\bshekel\b|\bsheqel\b|\bdirham\b|\bbaht\b|\bdinars?\b'
+    r'|\b(?:saudi(?: arabian?)?|qatari|omani) r(?:iy|i|y)als?\b|\bsouth african rand\b|\bturkish lira\b'
+    r'|\bzloty\b|\bringgit\b|\bforint\b|\bkoruna\b|^[a-z]+ currency$'
+    r'|^(?:' + _CURRENCY_CODES + r')(?:' + _CURRENCY_CODES + r')?$'
     r'|^[a-z]{3}\d{6}$|^[a-z]{3}/[a-z]{3}$', re.IGNORECASE)
 # A US mutual fund's symbol (a money-market fund: GVMXX, PGLXX) - five letters, the fifth X
 _MUTUAL_FUND_SYMBOL = re.compile(r'^[A-Z]{4}X$')

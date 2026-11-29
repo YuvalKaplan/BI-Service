@@ -127,6 +127,9 @@ class EtfDownloader:
     FETCH_WORKERS = 4           # ETFs fetched in parallel, all under api_stocks' 200-calls-a-minute throttle
     MAX_FAILED_SHARE = 0.1      # more failed ETFs than this in a run fails the run...
     MIN_FAILED_TO_RAISE = 5     # ... but a handful never does
+    # An unresolved line with no identifier at all is taken for a private holding (unlisted) in a
+    # fund whose resolved stock lines carry a symbol, ISIN or CUSIP for at least this share of their weight
+    UNLISTED_IDENTIFIED_SHARE = 0.95
 
 
 class Holdings:
@@ -168,6 +171,7 @@ class Markets:
 class Resolver:
     """Holding line -> ticker resolution and the invalid rules (modules/ticker/resolver.py)."""
     TRADING_LOOKBACK_DAYS = 10   # a day with volume within this many days keeps a ticker FMP calls inactive valid
+    NAME_CANDIDATES = 3          # a name search's matching listings tried in turn until one is valid
 
 
 class Refresh:

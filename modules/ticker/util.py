@@ -194,6 +194,33 @@ def name_tokens(name: str) -> list[str]:
     return [t for t in raw if len(t) > 1 and t not in NAME_NOISE and not _NAME_NOISE_PATTERN.match(t)]
 
 
+# What a fund's holding line adds to its company's name (holding_line_name): everything from
+# "COMMON STOCK" / "ORDINARY" on ("VOLVO AB COMMON STOCK SEK", "ABU DHABI ISLAMIC BANK COMMON STOCK
+# AED1.0"), the share class and line ("-B SHS", "A SHARES", "(Class B)", "FOREIGN SH. A", the Thai
+# "-FOREIGN" / "-FORGN" / "-FOR" and NVDR lines, "SPON ADR", "144A/REG S", "NY REG"), and the legal
+# forms NAME_NOISE leaves (PJSC, PCL, BHD, OYJ, SAB DE CV, A/S - left in a query they find nothing:
+# FMP's search for "malayan banking bhd" is empty).
+_HOLDING_LINE_TAIL = re.compile(r'\s(?:common(?:\s+stock)?|ordinary)\b.*$', re.IGNORECASE)
+_HOLDING_LINE_NOISE = re.compile(
+    r'\((?:class|cl\.?)\s+[a-z]\)|\bclass\s+[a-z]\b|\b[a-z]\s+shares?\b|\bshs\b|\bsh\.?(?=\s|$)'
+    r'|-(?:for|forgn|foreign)\b|\bforgn\b|\bforeign(?=\s*(?:foreign\b|sh\b|$))|\bnvdr\b'
+    r'|\b(?:un)?spon(?:s|sored)?\b|\b144a\b|\breg\.?\s*s\b|-?\bny\s+reg(?:istry)?\b'
+    r'|\bpublic (?:limited )?company(?: limited)?\b'
+    r'|\b(?:pjsc|pcl|bhd|berhad|oyj|jsc|tbk|publ|aktiebolag|sab de cv|sab|a/s)(?=\W|$)|\sas$', re.IGNORECASE)
+_HOLDING_LINE_ABBREVIATIONS = {'hldgs': 'holdings', 'hldg': 'holding', 'grp': 'group', 'intl': 'international',
+                               'svcs': 'services', 'groupplc': 'group plc', 'groupholdings': 'group holdings'}
+
+
+def holding_line_name(name: str) -> str:
+    """A fund holding line's name as its company's: the line's own words taken out
+    (_HOLDING_LINE_TAIL, _HOLDING_LINE_NOISE), common abbreviations spelt out ("DBS GROUP HLDGS")
+    and "+" read as "&" ("MAHINDRA +MAHINDRA"). For holding lines only - the company names they
+    are matched with keep their words (names_match drops what NAME_NOISE lists)."""
+    cleaned = _HOLDING_LINE_NOISE.sub(' ', _HOLDING_LINE_TAIL.sub('', name.replace('+', ' & ')))
+    words = [_HOLDING_LINE_ABBREVIATIONS.get(w.lower(), w) for w in cleaned.split()]
+    return ' '.join(words) or name
+
+
 def longest_name_token(name: str) -> str | None:
     """Return the longest meaningful token from a company name."""
     tokens = name_tokens(name)
@@ -226,6 +253,23 @@ def names_match(holding_name: str, api_name: str) -> bool:
     return matched == len(shorter) and matched * 2 > len(longer)
 
 
+_EQUAL_TRUNCATION_MIN = 5   # names_equal: the shortest token taken as a truncation of a longer one
+
+
+def names_equal(holding_name: str, our_name: str) -> bool:
+    """Whether two names are the same company's with the same words, both read as company names
+    (holding_line_name, then name_tokens): every token of each matches one of the other's - equal,
+    or a truncation of 5+ characters ("ELECTR"). Stricter than names_match, which lets the
+    longer name keep words and a 4-character truncation ("U-Haul Holding" ~ "Haulotte Group")."""
+    a = set(name_tokens(holding_line_name(holding_name)))
+    b = set(name_tokens(holding_line_name(our_name)))
+
+    def same(x: str, y: str) -> bool:
+        return x == y or (min(len(x), len(y)) >= _EQUAL_TRUNCATION_MIN and (x.startswith(y) or y.startswith(x)))
+
+    return bool(a and b) and all(any(same(x, y) for y in b) for x in a) and all(any(same(x, y) for x in a) for y in b)
+
+
 def filter_symbol_candidates(results: list[dict], query: str) -> list[dict]:
     """Keep FMP search results where the symbol exactly matches query or is query.<exchange-suffix>,
     and whose name is not an ETF or index (is_unwanted_names). Exact matches returned first."""
@@ -252,17 +296,31 @@ def resolve_ticker_from_alt_data(isin: str | None, name: str | None) -> str | No
             return result.get('symbol') or None
 
     if name:
-        # Search by the cleaned full name first, then by its longest token. Results are only
-        # candidates — accept the first whose name actually matches the holding's, never
-        # results[0] blindly.
-        tokens = name_tokens(name)
-        queries = list(dict.fromkeys(q for q in (" ".join(tokens), longest_name_token(name)) if q))
-        for query in queries:
-            for r in api_stocks.search_by_name(query):
-                api_name = r.get('name')
-                if not api_name or is_unwanted_names(api_name) or r.get('exchange') == 'CRYPTO':
-                    continue
-                if names_match(name, api_name):
-                    return r.get('symbol') or None
+        candidates = name_search_candidates(name)
+        return candidates[0] if candidates else None
 
     return None
+
+
+_LAST_RESORT_EXCHANGES = {'OTC', 'PNK', 'IOB'}
+
+
+def name_search_candidates(name: str) -> list[str]:
+    """FMP's listings whose name matches a holding's (names_match), by an FMP name search for the
+    cleaned full name, then for its longest token. Results are only candidates - never results[0]
+    blindly. Those of the same name (names_equal) first ("Vale SA" is Vale, not Valeo, though
+    names_match takes "vale" for a truncation of "valeo"), then in FMP's order with OTC /
+    order-book lines last (a dead OTC line is often FMP's first answer: UNLYD for Unilever)."""
+    tokens = name_tokens(name)
+    queries = list(dict.fromkeys(q for q in (" ".join(tokens), longest_name_token(name)) if q))
+    found: list[tuple[str, bool, bool]] = []   # symbol, not the same name, last-resort exchange
+    for query in queries:
+        for r in api_stocks.search_by_name(query):
+            api_name, symbol = r.get('name'), r.get('symbol')
+            if not api_name or not symbol or is_unwanted_names(api_name) or r.get('exchange') == 'CRYPTO':
+                continue
+            if names_match(name, api_name) and symbol not in (s for s, *_ in found):
+                found.append((symbol, not names_equal(name, api_name), r.get('exchange') in _LAST_RESORT_EXCHANGES))
+        if found:
+            break
+    return [s for s, *_ in sorted(found, key=lambda f: (f[1], f[2]))]
