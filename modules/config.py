@@ -130,6 +130,13 @@ class EtfDownloader:
     # An unresolved line with no identifier at all is taken for a private holding (unlisted) in a
     # fund whose resolved stock lines carry a symbol, ISIN or CUSIP for at least this share of their weight
     UNLISTED_IDENTIFIED_SHARE = 0.95
+    # A name match (a line with no symbol and no ISIN) must agree with the line's price: the line's
+    # marketValue / sharesNumber within this factor of one of the company's listings' latest price in
+    # USD (modules/ticker/line_price.py) - JIG's "TAIWAN SEMICONDUCTOR" ($349, TSMC's ADR) isn't the
+    # ~$1 Taiwan Semiconductor Co. of 5425.TWO
+    PRICE_TOLERANCE = 1.5
+    PRICE_LOOKBACK_DAYS = 14    # a listing with no stored price this recent can't refute a match
+    FX_LOOKBACK_DAYS = 7        # the latest FX rate to USD within this many days
 
 
 class Holdings:

@@ -60,6 +60,23 @@ def fetch_latest_values(ticker_ids: List[int]) -> dict[int, tuple[date, float]]:
         raise Exception(f"Error fetching latest values: {e}")
 
 
+def fetch_latest_prices_since(start: date) -> dict[int, tuple[date, float]]:
+    """Every ticker's latest (value_date, stock_price) on or after `start` - the price in the
+    listing's own quote currency (as FMP quotes it: pence for GBp lines). One query."""
+    try:
+        with db_pool_instance.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT DISTINCT ON (ticker_id) ticker_id, value_date, stock_price
+                    FROM ticker_value
+                    WHERE value_date >= %s AND stock_price > 0
+                    ORDER BY ticker_id, value_date DESC;
+                """, (start,))
+                return {row[0]: (row[1], row[2]) for row in cur.fetchall()}
+    except Error as e:
+        raise Exception(f"Error fetching latest prices: {e}")
+
+
 def fetch_latest_market_caps(ticker_ids: List[int]) -> dict[int, float]:
     """Latest known market cap per ticker id, with no date window — used for master-ticker
     election and company market cap refresh, where siblings may have staggered price-refresh

@@ -28,6 +28,7 @@ The breakpoints set size relative to the market rather than at fixed dollar line
 import log
 import statistics
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from modules import config
@@ -117,18 +118,22 @@ def matched_ticker_id(line: dict, ls: Listings) -> int | None:
     return next(iter(companies)) if len(companies) == 1 else None
 
 
-def matched_by_name(line: dict, ls: Listings) -> int | None:
+def matched_by_name(line: dict, ls: Listings, agrees: Callable[[int, dict], bool] | None = None) -> int | None:
     """The company a holding line with no symbol and no ISIN is by its name alone, among our valid
     listings: one company with a listing of the same name (util.names_equal - stricter than the
     FMP name search's names_match, as nothing verifies it after), else none (two companies of
     that name: "ICON PLC" is ICON plc or iCon Group). No FMP call - FMP's name search misses
-    names our listings carry ("L'Oreal SA" searches for "oreal")."""
+    names our listings carry ("L'Oreal SA" searches for "oreal"). With `agrees` (company id, line ->
+    whether the line's price agrees with it: line_price.PriceCheck.company_agrees) only the
+    companies of that name it agrees with count - so a price also tells two of one name apart."""
     if line.get('asset') or line.get('isin') or not line.get('name') or company.is_instrument_line(line.get('name')):
         return None
     name = line['name']
     tokens = tu.name_tokens(tu.holding_line_name(name))
     candidates = {tid for tok in tokens for tid in ls.by_name_token.get(tok, ())}
     companies = {ls.company_of[tid] for tid in candidates if tu.names_equal(name, ls.by_id[tid].name or '')}
+    if agrees is not None:
+        companies = {cid for cid in companies if agrees(cid, line)}
     return next(iter(companies)) if len(companies) == 1 else None
 
 

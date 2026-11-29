@@ -41,9 +41,6 @@ from modules.ticker import company, index_funds, master, pricing, refresh as pro
 from modules.ticker import util as tu
 from modules.ticker.resolver import TickerResolver
 
-QUOTE_UNITS = (0.01, 1.0, 100.0)  # our stored price vs the fund's: same unit, or one in minor units
-
-
 @dataclass
 class FloatRunStats:
     listings_with_float: int = 0
@@ -77,7 +74,7 @@ def _value_holdings(fund_lines: dict[str, dict[int, list[tuple[int, float, float
     on the date of the company's latest value — the date its cap is from — converted to USD. The
     fund's own marketValue is often out of line with its share count (a stale price), which put
     fully floated companies anywhere from 0.9 to 1.1 of their cap; valued this way they sit at
-    0.97-1.01. The quote unit (pence, cents, agorot — not always in ticker.currency) is the one
+    0.97-1.01. The quote unit (util.QUOTE_UNITS: pence, cents, agorot — not always in ticker.currency) is the one
     closest to the fund's own price per share. A line we have no recent price for keeps the
     fund's marketValue."""
     today = date.today()
@@ -111,7 +108,7 @@ def _value_holdings(fund_lines: dict[str, dict[int, list[tuple[int, float, float
                 rate = usd_rate(tu.listing_currency(t.exchange, t.currency), as_of) if price else None
                 if price and rate and shares > 0:
                     ours, theirs = price * rate, mv / shares
-                    unit = min(QUOTE_UNITS, key=lambda u: abs(math.log(ours / u / theirs)))
+                    unit = min(tu.QUOTE_UNITS, key=lambda u: abs(math.log(ours / u / theirs)))
                     total += shares * ours / unit
                 else:
                     total += mv

@@ -163,6 +163,16 @@ def listing_currency(exchange: str | None, currency: str | None = None) -> str |
     return normalize_currency(currency) or currency_for_exchange(exchange)
 
 
+# A stored price against another source's for the same share: the same unit, or one of them in minor
+# units (pence, cents, agorot - not always in ticker.currency)
+QUOTE_UNITS = (0.01, 1.0, 100.0)
+
+
+def has_minor_unit(currency: str | None) -> bool:
+    """Whether a (normalized) currency is one FMP may quote in minor units (GBP: pence, ZAR, ILS)."""
+    return currency in _MINOR_CURRENCY_UNITS.values()
+
+
 def minor_unit_factor(currency: str | None) -> int:
     """100 for a currency FMP quotes in minor units (GBp, ZAc, ILA), else 1."""
     return 100 if currency in _MINOR_CURRENCY_UNITS else 1
