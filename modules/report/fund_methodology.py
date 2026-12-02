@@ -205,6 +205,9 @@ def _write_etf_files(ctx: _Context, out_dir: str) -> list[str]:
             'Name': ctx.tname(a.ticker_id),
             'Country': ctx.tickers[a.ticker_id].country if a.ticker_id in ctx.tickers else '',
             'Region': ctx.tickers[a.ticker_id].region if a.ticker_id in ctx.tickers else '',
+            # what picks a company's benchmark under a split: style (US value / growth), market (International developed / emerging)
+            'Style': (ctx.tickers[a.ticker_id].style_type or '') if a.ticker_id in ctx.tickers else '',
+            'Market': (ctx.tickers[a.ticker_id].market_class or '') if a.ticker_id in ctx.tickers else '',
             'Listings held': per_company['listings'].get(ctx.sym(a.ticker_id), '') if not per_company.empty else '',
             'Master used': 'Y' if a.master_used else 'N',
             'Market value': per_company['market_value'].get(ctx.sym(a.ticker_id)) if not per_company.empty else None,
@@ -270,6 +273,8 @@ def _write_benchmark_file(ctx: _Context, out_dir: str) -> str:
                     'Symbol': ctx.sym(r.ticker_id), 'Name': ctx.tname(r.ticker_id),
                     'Country': ctx.tickers[r.ticker_id].country if r.ticker_id in ctx.tickers else '',
                     'Region': ctx.tickers[r.ticker_id].region if r.ticker_id in ctx.tickers else '',
+                    'Style': (ctx.tickers[r.ticker_id].style_type or '') if r.ticker_id in ctx.tickers else '',
+                    'Market': (ctx.tickers[r.ticker_id].market_class or '') if r.ticker_id in ctx.tickers else '',
                     'Exchange': ctx.exchange(r.ticker_id),
                     'Market cap': r.market_cap, 'Weight': r.weight,
                     'Held by a fund ETF': 'Y' if r.ticker_id in held else '',
@@ -277,7 +282,10 @@ def _write_benchmark_file(ctx: _Context, out_dir: str) -> str:
                 etfs = ", ".join(ctx.etf_label(a) for a in sorted({a.provider_etf_id for a in ctx.analysis if a.benchmark_id == bm_id}))
                 _write_sheet(w, _sheet_name(bm.name, used), df, {'Market cap': MONEY, 'Weight': PCT}, [
                     ('Benchmark', f"{bm.name} ({bm.id})"), ('Region', bm.region), ('Snapshot date', bm_date),
-                    ('Membership', f"{bm.cap_type} {bm.style_type}, USD company cap >= {index_funds.cutoff(bm.region, bm.market_coverage, bm_date):,.0f} "
+                    ('Membership', f"{bm.cap_type} {bm.style_type}"
+                                 + (f" ({bm.style_type} companies of the {bm.region} blend, column Style)" if bm.style_type not in benchmark.BLEND_STYLES else "")
+                                 + (f" ({bm.market_class} market companies of the {bm.region} blend, column Market)" if bm.market_class else "")
+                                 + f", USD company cap >={index_funds.cutoff(bm.region, bm.market_coverage, bm_date):,.0f} "
                                  f"(its market's float-cap breakpoint at {bm.market_coverage:.0%} coverage, from the index funds) with at least "
                                  f"{config.IndexFunds.MIN_FLOAT_FACTOR:.0%} floating, market-cap weighted, one row per company (its primary listing's cap), region by primary listing"),
                     ('Constituents', len(df)), ('Used for ETFs', etfs),
@@ -359,7 +367,7 @@ def _write_best_ideas_file(ctx: _Context, out_dir: str) -> str:
         'Region': r['region'],
         'Market': r['market_class'] or '',
         'Exchange': r['exchange'],
-        'ESG': 'Y' if r['esg_qualified'] else 'N',
+        **({'ESG': 'Y' if r['esg_qualified'] else 'N'} if ctx.strategy.esg_only else {}),
         'Eligible for fund': 'Y' if r['eligible'] else 'N',
         'Excluded because': r['excluded_reason'] or '',
     } for r in df.sort_values(['provider_etf_id', 'part', 'ranking'], na_position='first').to_dict('records')])
@@ -504,6 +512,7 @@ def _write_readme(ctx: _Context, out_dir: str, etf_files: list[str]) -> str:
                               "developed and emerging benchmarks (International) - each company is compared with the benchmark "
                               "of its own part (a company of neither with the blend), and all the ETF's deltas are ranked together",
     }.get(ctx.mode, "each ETF's own holdings, weighted by market cap (see `benchmark.xlsx`)")
+    esg = ", ESG" if s.esg_only else ""   # the ESG filter only when the strategy asks for it
     lines = [
         f"# {ctx.fund.name} — holdings methodology",
         "",
@@ -530,7 +539,7 @@ def _write_readme(ctx: _Context, out_dir: str, etf_files: list[str]) -> str:
         "the part), against that region's benchmark, with its own top N (*Part*). "
         "Every company and why it did or didn't qualify is in the ETF workbook (*Note*).",
         "4. **Best ideas** — `best_ideas.xlsx` lists all ETFs' best ideas, and whether each passes the fund's filters "
-        f"(ETF list, style `{s.style.name}`, cap `{s.cap.name}`, region, market, exchange, ESG), and the points its rank earns.",
+        f"(ETF list, style `{s.style.name}`, cap `{s.cap.name}`, region, market, exchange{esg}), and the points its rank earns.",
         "5. **Fund selection** — eligible ideas are combined per company into a score: each ETF gives it points for its "
         f"rank there ({', '.join(map(str, s.rank_points))} for ranks 1..{len(s.rank_points)}), summed across the fund's ETFs. "
         "Companies are ordered by score, then the number of ETFs scoring it (appearances), then its largest delta, and each "
@@ -553,7 +562,7 @@ def _write_readme(ctx: _Context, out_dir: str, etf_files: list[str]) -> str:
         "## Caveat",
         "",
         "ETF, benchmark and best-idea numbers are the values stored when the fund was calculated. The fund-level filters "
-        "(style, region, exchange, ESG) are evaluated against the tickers' *current* attributes, so for an old date a "
+        f"(style, region, market, exchange{esg}) are evaluated against the tickers' *current* attributes, so for an old date a "
         "change since then can make the re-run selection differ — any such holding is flagged `Matches stored = N` in "
         "`fund.xlsx`.",
         "",
