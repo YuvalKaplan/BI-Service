@@ -192,13 +192,14 @@ def clear_style_factors_failed_at() -> int:
         raise Exception(f"Error clearing style_factors_failed_at: {e}")
 
 
-def fetch_stale_tickers(include_invalid: bool = False) -> list['Ticker']:
+def fetch_stale_tickers(include_invalid: bool = False, recheck_reasons: tuple[str, ...] = ()) -> list['Ticker']:
     """
     Every ticker whose profile hasn't been refreshed via the FMP profile API within the last
     week (or ever) — the single shared candidate pool for any ticker-profile-refresh flow
     (scripts/data_fill_ticker_profile.py, scripts/sim_prep_data.py, the live cron's daily run
     step), so they all go over the same list instead of each having their own variant query.
-    Excludes tickers already marked invalid unless include_invalid=True (retry them too).
+    Excludes tickers already marked invalid unless include_invalid=True (retry them too), except
+    those invalid for one of `recheck_reasons` (a state that can end: not trading).
     """
     try:
         with db_pool_instance.get_connection() as conn:
@@ -211,9 +212,9 @@ def fetch_stale_tickers(include_invalid: bool = False) -> list['Ticker']:
                 else:
                     cur.execute("""
                         SELECT * FROM ticker
-                        WHERE invalid IS NULL
+                        WHERE (invalid IS NULL OR invalid = ANY(%s))
                           AND (updated_at IS NULL OR updated_at < NOW() - %s * INTERVAL '1 day');
-                    """, (config.Refresh.PROFILE_MAX_AGE_DAYS,))
+                    """, (list(recheck_reasons), config.Refresh.PROFILE_MAX_AGE_DAYS))
                 return cur.fetchall()
     except Error as e:
         raise Exception(f"Error fetching stale tickers: {e}")

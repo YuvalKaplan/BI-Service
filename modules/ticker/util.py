@@ -57,6 +57,8 @@ EXCHANGE_CURRENCY: dict[str, str] = {
     'CPH': 'DKK', 'HEL': 'EUR', 'BRU': 'EUR', 'LIS': 'EUR', 'DUB': 'EUR',
     'TLV': 'ILS', 'NZE': 'NZD', 'SET': 'THB', 'KLS': 'MYR', 'IST': 'TRY',
     'MEX': 'MXN', 'SAU': 'SAR', 'KOE': 'KRW', 'TWO': 'TWD',
+    'CBOE': 'USD', 'ATH': 'EUR', 'SGO': 'CLP', 'DFM': 'AED', 'DOH': 'QAR', 'KUW': 'KWD',
+    'PRA': 'CZK', 'BUD': 'HUF', 'EGX': 'EGP', 'BVC': 'COP',
 }
 
 # The country an exchange is located in — used to find a company's home-market (primary)
@@ -70,14 +72,14 @@ EXCHANGE_COUNTRY: dict[str, str] = {
     'XETRA': 'DE', 'FSX': 'DE', 'BER': 'DE', 'STU': 'DE', 'DUS': 'DE', 'HAM': 'DE', 'MUN': 'DE',
     'PAR': 'FR', 'AMS': 'NL', 'MIL': 'IT', 'VIE': 'AT', 'BME': 'ES', 'BRU': 'BE', 'LIS': 'PT',
     'DUB': 'IE', 'HEL': 'FI', 'CPH': 'DK', 'STO': 'SE', 'OSL': 'NO', 'SIX': 'CH', 'ATH': 'GR',
-    'WSE': 'PL', 'PRA': 'CZ', 'IST': 'TR',
+    'WSE': 'PL', 'PRA': 'CZ', 'BUD': 'HU', 'IST': 'TR',
     'HKSE': 'HK', 'SHH': 'CN', 'SHZ': 'CN',
     'NSE': 'IN', 'BSE': 'IN',
     'TAI': 'TW', 'TWO': 'TW',
     'KSC': 'KR', 'KOE': 'KR',
     'ASX': 'AU', 'NZE': 'NZ', 'SES': 'SG', 'SET': 'TH', 'KLS': 'MY', 'JKT': 'ID',
-    'SAO': 'BR', 'MEX': 'MX', 'SGO': 'CL', 'BUE': 'AR',
-    'JNB': 'ZA', 'TLV': 'IL', 'SAU': 'SA', 'DFM': 'AE', 'DOH': 'QA',
+    'SAO': 'BR', 'MEX': 'MX', 'SGO': 'CL', 'BUE': 'AR', 'BVC': 'CO',
+    'JNB': 'ZA', 'TLV': 'IL', 'SAU': 'SA', 'DFM': 'AE', 'DOH': 'QA', 'KUW': 'KW', 'EGX': 'EG',
 }
 
 
@@ -134,7 +136,7 @@ def market_tier(domicile: str | None, symbol: str | None, exchange: str | None) 
 
 def has_screened_home(domicile: str | None, screened_exchanges: list[str] | set[str]) -> bool:
     """Whether any of `screened_exchanges` is in the domicile's home market (tier 0 or 1) — if
-    not (Bermuda, Cayman, Jersey, Hungary, Kazakhstan, …), a company domiciled there can only be
+    not (Bermuda, Cayman, Jersey, Kazakhstan, …), a company domiciled there can only be
     found on a foreign exchange, which then counts as home for it."""
     return any(market_tier(domicile, None, ex) <= 1 for ex in screened_exchanges)
 
@@ -145,9 +147,11 @@ def currency_for_exchange(exchange: str | None) -> str | None:
     return EXCHANGE_CURRENCY.get(exchange) if exchange else None
 
 
-# FMP quotes some markets in minor units (GBp pence, ZAc cents, ILA agorot) but reports their
-# market caps in the major unit.
-_MINOR_CURRENCY_UNITS: dict[str, str] = {'GBp': 'GBP', 'GBX': 'GBP', 'ZAc': 'ZAR', 'ZAC': 'ZAR', 'ILA': 'ILS'}
+# FMP quotes some markets in minor units (GBp pence, ZAc cents, ILA agorot, KWF fils) but reports
+# their market caps in the major unit.
+_MINOR_CURRENCY_UNITS: dict[str, str] = {'GBp': 'GBP', 'GBX': 'GBP', 'ZAc': 'ZAR', 'ZAC': 'ZAR', 'ILA': 'ILS', 'KWF': 'KWD'}
+# Minor units per major unit where not 100 (a Kuwaiti dinar is 1,000 fils).
+_MINOR_UNIT_FACTOR: dict[str, int] = {'KWF': 1000}
 
 
 def normalize_currency(currency: str | None) -> str | None:
@@ -164,18 +168,19 @@ def listing_currency(exchange: str | None, currency: str | None = None) -> str |
 
 
 # A stored price against another source's for the same share: the same unit, or one of them in minor
-# units (pence, cents, agorot - not always in ticker.currency)
-QUOTE_UNITS = (0.01, 1.0, 100.0)
+# units (pence, cents, agorot, fils - not always in ticker.currency)
+QUOTE_UNITS = (0.001, 0.01, 1.0, 100.0, 1000.0)
 
 
 def has_minor_unit(currency: str | None) -> bool:
-    """Whether a (normalized) currency is one FMP may quote in minor units (GBP: pence, ZAR, ILS)."""
+    """Whether a (normalized) currency is one FMP may quote in minor units (GBP: pence, ZAR, ILS, KWD)."""
     return currency in _MINOR_CURRENCY_UNITS.values()
 
 
 def minor_unit_factor(currency: str | None) -> int:
-    """100 for a currency FMP quotes in minor units (GBp, ZAc, ILA), else 1."""
-    return 100 if currency in _MINOR_CURRENCY_UNITS else 1
+    """Minor units per major unit for a currency FMP quotes in minor units (100 for GBp, ZAc, ILA;
+    1,000 for KWF), else 1."""
+    return _MINOR_UNIT_FACTOR.get(currency, 100) if currency in _MINOR_CURRENCY_UNITS else 1
 
 
 def profile_turnover(profile: dict) -> float | None:

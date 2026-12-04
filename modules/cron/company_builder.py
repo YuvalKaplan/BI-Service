@@ -17,11 +17,14 @@ from modules.ticker import util as tu
 class CompanyBuildStats:
     screen_date: date
     home_lines: int = 0
+    home_attached: list[str] = field(default_factory=list)       # home lines the screener left unregistered, attached here (valid now)
+    home_unregistered: list[str] = field(default_factory=list)   # left out: home line whose ticker is still invalid (or missing)
     no_value: list[str] = field(default_factory=list)            # left out: no market cap stored for the screen date
     non_equity: list[str] = field(default_factory=list)          # left out: a note / preferred line (company.is_non_equity_line)
     foreign_duplicates: list[str] = field(default_factory=list)  # skipped: foreign line of a company already in
     foreign_currency: list[str] = field(default_factory=list)    # skipped: foreign line quoted in another currency
     foreign_us_issued: list[str] = field(default_factory=list)   # skipped: foreign line with a US ISIN (a US security's mirror)
+    foreign_depositary: list[str] = field(default_factory=list)  # skipped: foreign depositary receipt (a home company's mirror)
     foreign_admitted: list[str] = field(default_factory=list)    # foreign line admitted (company not found elsewhere)
     foreign_home_left_out: list[str] = field(default_factory=list)  # skipped: foreign line of a company whose home line was left out
     duplicate_companies: list[str] = field(default_factory=list) # dropped by the company-level duplicate guard
@@ -36,16 +39,52 @@ def summary(stats: CompanyBuildStats) -> str:
         f"- {stats.us_companies:,} US companies",
         f"- {stats.intl_companies:,} International companies",
         f"- {len(stats.no_value):,} listings without a validated value (or invalid) left out",
+        *([f"- {len(stats.home_attached):,} home lines attached to their ticker, valid again since the screener ran:",
+           *(f"  {x}" for x in stats.home_attached)] if stats.home_attached else []),
+        *([f"- {len(stats.home_unregistered):,} home lines left out - their ticker is invalid (the company is in "
+           f"the benchmarks only through another valid listing):",
+           *(f"  {x}" for x in stats.home_unregistered)] if stats.home_unregistered else []),
         f"- {len(stats.non_equity):,} note/preferred lines left out",
         f"- {len(stats.foreign_admitted):,} foreign lines admitted",
         f"- {len(stats.foreign_duplicates):,} foreign duplicate lines skipped",
         f"- {len(stats.foreign_currency):,} other-currency lines skipped",
         f"- {len(stats.foreign_us_issued):,} US-issued foreign lines skipped",
+        f"- {len(stats.foreign_depositary):,} foreign depositary receipts skipped",
         f"- {len(stats.duplicate_companies):,} duplicate companies dropped",
         *([f"- {len(stats.foreign_home_left_out):,} foreign lines skipped - their company's home line was left out "
            f"(the company is in no benchmark this week; best ideas impute its weight):",
            *(f"  {x}" for x in stats.foreign_home_left_out)] if stats.foreign_home_left_out else []),
     ])
+
+
+def _attach_home_lines(home: list[ScreenerListing], screen_date: date, stats: CompanyBuildStats) -> None:
+    """
+    The home lines the screener left without a ticker: their ticker was flagged invalid when it
+    registered them. On the generation day the screener runs before the valuation pass
+    revalidates the flagged tickers (pricing: a market-cap mismatch FMP has since revised, a
+    share count verified), so a ticker cleared minutes later stayed out of the screen - Devon,
+    QXO, Vivmark and Orkla were in no benchmark on 1 Dec 2026. Each is attached to its
+    (symbol, exchange) ticker when that is valid now (screener.register_listings) and valued for
+    the screen date; one still invalid is listed (home_unregistered).
+    """
+    unattached = [l for l in home if not l.ticker_id and l.market_cap and l.market_cap > 0]
+    if not unattached:
+        return
+    by_key = {(t.symbol, t.exchange): t for t in ticker.fetch_by_symbols(sorted({row_symbol(l.symbol) for l in unattached}))}
+    valid: list[ScreenerListing] = []
+    for l in unattached:
+        t = by_key.get((row_symbol(l.symbol), l.exchange))
+        if t is not None and not t.invalid:
+            valid.append(l)
+        else:
+            stats.home_unregistered.append(f"{describe(l)} — " + (f"invalid: {t.invalid[:80]}" if t is not None else "no ticker"))
+    if not valid:
+        return
+    screener.register_listings(valid)
+    attached = [l for l in valid if l.ticker_id]
+    stats.home_attached = [describe(l) for l in attached]
+    valuation.store_values(valuation.targets_for_listings(attached), screen_date)
+    log.record_status(f"Attached {len(attached)} home lines the screener had left unregistered (their ticker valid again).")
 
 
 def _listing_caps(
@@ -117,8 +156,11 @@ def _screen_foreign_lines(
     another market's data: Toyota on LSE in JPY), and whose ISIN isn't a US one (a US-issued
     security traded abroad is a mirror of one traded in the US - PCG6 in Frankfurt is Pacific Gas
     & Electric's preferred PCG-PA, under PG&E's whole cap; a company's own US line comes in as a
-    home line). What's left is a company listed only outside its domicile: dsm-firmenich (CH) in
-    Amsterdam, Prada (IT) in Hong Kong.
+    home line), and that isn't a depositary receipt (company.is_depositary_line: a receipt abroad
+    always mirrors a company listed at home - SGX's Thai receipts, Delta Electronics (Thailand)'s
+    TDED under the whole company's $67B, aren't matched to their Bangkok line by name or ISIN; a
+    company's own US receipt is a home line). What's left is a company listed only outside its
+    domicile: dsm-firmenich (CH) in Amsterdam, Prada (IT) in Hong Kong.
     """
     all_t = ticker.fetch_all()
     by_id, company_of = _company_index(all_t)
@@ -163,6 +205,9 @@ def _screen_foreign_lines(
         match = next(((n, cid) for n, cid in names_by_key.get((country, toks[0]), []) if tu.names_match(core, n)), None) if toks else None
         if match:
             skip(l, match[1], f"name matches {match[0]}")
+            continue
+        if company.is_depositary_line(known.name if known else None) or company.is_depositary_line(l.company_name):
+            stats.foreign_depositary.append(f"{describe(l)} — {known.name if known else l.company_name}")
             continue
         currency = known.currency if known and known.currency else None
         isin = known.isin if known and known.isin else None
@@ -269,6 +314,8 @@ def run(screen_date: date | None = None, require_value: bool = True) -> CompanyB
     Builds the screened companies (one row per company) from the stored screen (the latest on or before today
     by default) and stores it in screener_company. Must follow the master sync, which links the
     listings the screener registered to their companies:
+      0. the home-market lines the screener left unregistered, attached if their ticker is valid
+         again (_attach_home_lines);
       1. the home-market lines with a recent market cap as of the screen date (_listing_caps);
       2. the foreign lines that duplicate no company already in (_screen_foreign_lines),
          registered and valued here (screener.register_listings, valuation.store_values);
@@ -292,6 +339,7 @@ def run(screen_date: date | None = None, require_value: bool = True) -> CompanyB
         foreign = [l for l in listings if l.line_type == LINE_FOREIGN]
         stats.home_lines = len(home)
 
+        _attach_home_lines(home, screen_date, stats)
         caps = _listing_caps(home, screen_date, require_value, stats)
         extra = _screen_foreign_lines(foreign, set(caps), stats, {l.ticker_id for l in home if l.ticker_id})
         if extra:

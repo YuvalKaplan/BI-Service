@@ -65,7 +65,7 @@ Active ETFs are used rather than mutual funds because they publish their holding
 |--------|----------|
 | **SEC EDGAR – Form N-CEN** | Which ETFs are actively managed: every registered fund's annual report of its own type ([§3](#3-the-managers)). Read directly from EDGAR, the day after filing. |
 | **SEC EDGAR – fund prospectuses** | Which ETFs are non-transparent: the legend the SEC requires on their prospectus cover, found by EDGAR's full-text search ([§3](#3-the-managers)). Checked monthly. |
-| **Financial Modeling Prep (FMP)** | ETF holdings and profiles (asset class, sector weights, sponsor, AUM); company profiles (identifiers – ISIN, CUSIP, SEC CIK – name, domicile, sector, currency, trading status); daily prices and market caps with history; shares outstanding and free float; quarterly financials (share counts); fundamental factors (growth, margins, valuation ratios, yields) for style classification; FX rates; the stock screener (all large companies, across about 40 exchanges); NYSE holiday calendar. |
+| **Financial Modeling Prep (FMP)** | ETF holdings and profiles (asset class, sector weights, sponsor, AUM); company profiles (identifiers – ISIN, CUSIP, SEC CIK – name, domicile, sector, currency, trading status); daily prices and market caps with history; shares outstanding and free float; quarterly financials (share counts); fundamental factors (growth, margins, valuation ratios, yields) for style classification; FX rates; the stock screener (all large companies, across about 50 exchanges); NYSE holiday calendar. |
 | **Vanguard index funds – VTI, VEA, VWO** (holdings via FMP) | The whole market: CRSP US Total Market (VTI) for the US; FTSE Developed All Cap ex US (VEA) and FTSE Emerging Markets All Cap China A Inclusion (VWO) for international. They hold nearly every listed company at its float-adjusted weight, so they define where large cap ends and each company's float ([§6](#6-large-cap-and-the-reference-benchmarks)). |
 | **Style reference ETFs** – Vanguard VUG / VTV / VBK / VBR, iShares Morningstar ILCG / ILCV / IMCG / IMCV / ISCG / ISCV (holdings via FMP) | Which US companies the index providers (CRSP, Morningstar) classify as value or growth ([§7](#7-each-companys-peers-style-and-market)). |
 
@@ -205,7 +205,7 @@ The lines therefore move with the market: when markets rise, so do the lines, an
 
 ### The reference benchmarks
 
-Four benchmarks are rebuilt weekly from the full screened universe (every listed company above the screening threshold, across about 40 exchanges):
+Four benchmarks are rebuilt weekly from the full screened universe (every listed company above the screening threshold, across about 50 exchanges – every market the index funds hold large companies in, where the data provider screens it):
 
 | Benchmark | Members | Used for |
 |-----------|---------|----------|

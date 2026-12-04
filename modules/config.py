@@ -218,6 +218,10 @@ class Pricing:
     SHARE_COUNT_TOLERANCE = 1.15  # an implied share count this far off a listing's verified one (ticker.verified_shares)
                                   # is FMP's history on a wrong count (Rocket Companies: 3.79B against 2.82B)
     LATEST_RUN_TOLERANCE = 1.05  # implied share counts within this of the latest one are the same run of FMP's history
+    VERIFIED_REPAIR_TOLERANCE = 1.05  # a latest run this far off a verified share count is set to it (clean_market_caps):
+                                      # beyond the run's own band, so on another count. Not SHARE_COUNT_TOLERANCE: the
+                                      # arbitration measures that against our stored count, the repair against the quote's -
+                                      # Duolingo, Dec 2026: 15.7% off ours, 14.9% off the quote, verified and never repaired
     VALUE_HISTORY_START = date(2026, 1, 1)  # start of stored ticker_value history (see scripts/data_fill_ticker_value_refresh.py)
     CLOSEST_VALUE_WINDOW_DAYS = 5  # how far from a date closest_value_for_date looks by default (FX rates)
     FX_RATE_LOOKBACK_DAYS = 10  # days of FX history fetched for a currency's latest rate
@@ -307,14 +311,19 @@ class Screener:
     """The FMP screener (modules/cron/screener.py)."""
     # FMP's screener has to be queried per exchange to get real international coverage (an
     # unfiltered call is heavily US/Canada-biased and mixes currencies), so the screen is the
-    # union of these exchanges' large caps.
-    US_SCREENER_EXCHANGES = ['NYSE', 'NASDAQ', 'AMEX']
+    # union of these exchanges' large caps. Every market the index funds (VTI, VEA, VWO) hold
+    # large companies in, where FMP's screener has the exchange: CBOE (Cboe Global Markets) and
+    # the second row of emerging / smaller markets were added in Dec 2026 - their companies had
+    # been missing from the benchmarks (Emirates NBD, QNB, Bank Rakyat, the Greek banks, the
+    # Taiwan OTC market). FMP's screener has no Abu Dhabi (ADX), Philippine or Peruvian exchange.
+    US_SCREENER_EXCHANGES = ['NYSE', 'NASDAQ', 'AMEX', 'CBOE']
     INTERNATIONAL_EXCHANGES = [
         'TSX', 'LSE',
         'JPX', 'XETRA', 'HKSE', 'ASX', 'SIX', 'PAR', 'SHH', 'NSE', 'TAI', 'BSE',
         'SHZ', 'STO', 'KSC', 'MIL', 'FSX', 'SAO', 'AMS', 'WSE', 'SES', 'BME',
         'OSL', 'VIE', 'JNB',
         'CPH', 'HEL', 'BRU', 'LIS', 'DUB', 'TLV', 'NZE', 'SET', 'KLS', 'IST', 'MEX', 'SAU',
+        'TWO', 'KOE', 'ATH', 'JKT', 'SGO', 'DFM', 'DOH', 'KUW', 'PRA', 'BUD', 'EGX', 'BVC',
     ]
     SCREENER_EXCHANGES = US_SCREENER_EXCHANGES + INTERNATIONAL_EXCHANGES
 

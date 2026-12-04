@@ -57,7 +57,9 @@ _NON_EQUITY_SYMBOL = re.compile(r'-P[A-Z]?$')  # preferred series, e.g. FITB-PM,
 # "... PFD 1". A company named with a number ("Phillips 66") doesn't have such a word before it.
 _TRUNCATED_COUPON_NAME = re.compile(
     r'\b(limited|ltd|llc|inc|corp|corporation|company|co|series|nts?|pfd|due|[a-z])\.?\s+\d+(\.\d*)?$', re.IGNORECASE)
-_DEPOSITARY_NAME = re.compile(r'\b(depositary|depository|adrs?|ads|gdrs?|cdrs?|sdrs?|edrs?)\b', re.IGNORECASE)
+# A bare "DR" only at the end of a name ("Airports of Thailand PCL DR", SGX's Thai receipts): "Dr." starts names
+# (Dr. Reddy's, Dr. Ing. h.c. F. Porsche).
+_DEPOSITARY_NAME = re.compile(r'\b(depositary|depository|adrs?|ads|gdrs?|cdrs?|sdrs?|edrs?)\b|\bdrs?\s*$', re.IGNORECASE)
 # A fund holding line that is another security than shares, by words describing the security
 # rather than the company - it often carries its issuer's or underlying's symbol / CUSIP
 # ("JPMORGAN CHASE ELN 08/27" as JPM, "Alphabet Inc 6.25% 05/15/2029", "NOV26 AVGO C @ 390"):
@@ -74,16 +76,21 @@ _INSTRUMENT_LINE_NAME = re.compile(
     r'|\bspv\b|\bpbc\b.*\bseries\b|\bcvt pfd\b|\block[- ]?up\b', re.IGNORECASE)
 
 _KRX_EXCHANGES = {'KSC', 'KOE'}
+# Colombia's preference shares trade on BVC as PF + the ordinary symbol (PFCIBEST, PFAVAL, PFGRUPSURA).
+_BVC_EXCHANGE, _BVC_PREFERRED_PREFIX = 'BVC', 'PF'
 
 
 def is_non_equity_line(symbol: str | None, name: str | None, exchange: str | None, free_float: float | None = None) -> bool:
     """Preferred, note/bond, when-issued, warrant/right, unit or participation-certificate line
     rather than the company's ordinary shares. Korean preferred shares carry no marker in their
     FMP name; by KRX convention they're the codes not ending in 0 (005935 vs common 005930, 02826K).
+    Colombian ones are PF + the ordinary symbol on BVC (PFCIBEST, named like Grupo Cibest itself).
     FMP names some notes exactly like their issuer (Algonquin's AQNB, Brookfield Renewable's BEPI)
     but reports no equity float for them: a listing's `free_float` (ticker.free_float) of 0 marks
     one — the only sign when the issuer's own shares aren't registered to compare turnover with."""
     if exchange in _KRX_EXCHANGES and symbol and not symbol.endswith('0'):
+        return True
+    if exchange == _BVC_EXCHANGE and symbol and symbol.upper().startswith(_BVC_PREFERRED_PREFIX):
         return True
     if free_float == 0:
         return True
