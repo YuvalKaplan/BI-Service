@@ -11,10 +11,13 @@ from modules.object import batch_run, batch_run_log
 from modules.object import provider, provider_etf, ticker
 from modules.object.provider_etf_holding import ProviderEtfHolding, QuarantinedHolding, fetch_latest_holdings_for_etf, aggregate_holdings
 from modules.object.ticker_value import fetch_latest_market_caps_within_window
-from modules.object import best_idea, benchmark
+from modules.object import best_idea, benchmark, fund_holding
+from modules.object.benchmark import Benchmark
 from modules.object.fund_analysis import FundAnalysis
+from modules.object.ticker import Ticker
+from modules.cron import benchmark_generator
 from modules.sec import etf_selection
-from modules.ticker import company
+from modules.ticker import company, index_funds
 
 
 @dataclass
@@ -140,11 +143,44 @@ class UniverseWeights:
     holding_date: date | None          # the snapshot date (blend and style snapshots share it)
     weights: dict[int, float]          # company (master) ticker_id -> benchmark weight
     benchmark_of: dict[int, int]       # company -> the benchmark its weight came from (value / growth, developed / emerging, the blend)
+    blend: Benchmark | None = None     # the ETF's benchmark row (its region, its large-cap coverage)
+    parts: list[Benchmark] = field(default_factory=list)   # the blend's split, when used
+    totals: dict[int, float] = field(default_factory=dict)  # benchmark id -> its snapshot's total company cap
+    _cutoff: float | None = None
+    _companies: dict[int, Ticker] = field(default_factory=dict)   # companies looked up by impute (memo)
 
     def source(self, company_id: int) -> int:
         """The benchmark a company is measured against; one held but in no benchmark (weight 0)
         counts against the ETF's own benchmark."""
         return self.benchmark_of.get(company_id, self.benchmark_id)
+
+    def impute(self, caps: dict[int, float]) -> dict[int, tuple[float, int]]:
+        """{company: (weight, benchmark id)} for the companies of `caps` ({company: whole company cap},
+        companies of the benchmark's region held by an ETF but absent from its snapshot) that meet
+        the benchmark's own membership rule — the large-cap cutoff and minimum float at the
+        snapshot's date (index_funds.passes_large, as benchmark_generator.select_holdings): the
+        snapshot should hold them, and doesn't because of a data fault (its home listing flagged
+        invalid or unvalued that week - Meta, Dec 2026). Each gets the weight it would have had in
+        the benchmark of its own part (value / growth, developed / emerging; else the blend):
+        cap / (that snapshot's total cap + cap). A company that fails the rule (below the cutoff,
+        too little float) keeps weight 0, as the benchmark leaves it out by design."""
+        if not caps or self.blend is None or self.holding_date is None:
+            return {}
+        if self._cutoff is None:
+            self._cutoff = index_funds.cutoff(self.blend.region, self.blend.market_coverage, self.holding_date)
+        new = [cid for cid in caps if cid not in self._companies]
+        if new:
+            self._companies.update({t.id: t for t in ticker.fetch_by_ids(new)})
+        out: dict[int, tuple[float, int]] = {}
+        for cid, cap in caps.items():
+            c = self._companies.get(cid)
+            if c is None or not index_funds.passes_large(cap, c.float_factor, self._cutoff):
+                continue
+            b = next((p for p in self.parts if benchmark_generator.fits(p, c.style_type, c.market_class)), self.blend)
+            total = self.totals.get(b.id)
+            if total:
+                out[cid] = (cap / (total + cap), b.id)
+        return out
 
 
 def compute_active_weights(inputs: EtfInputs, universe: UniverseWeights | None = None) -> pd.DataFrame:
@@ -208,6 +244,7 @@ def compute_active_weights(inputs: EtfInputs, universe: UniverseWeights | None =
     total_etf_value = grouped["market_value"].sum()
     grouped["etf_weight"] = grouped["market_value"] / total_etf_value
 
+    grouped["imputed"] = False
     if universe is not None and universe.weights:
         # market: the benchmarks only cover stocks >= the large-cap threshold, so a
         # holding that has since dropped below it has no real weight to look up. Rather than
@@ -227,6 +264,20 @@ def compute_active_weights(inputs: EtfInputs, universe: UniverseWeights | None =
         # one, an emerging company's in the emerging one, ... — all ranked together.
         grouped["benchmark_weight"] = grouped["ticker_id"].map(universe.weights).fillna(0.0)
         grouped["benchmark_id"] = grouped["ticker_id"].map(lambda t: universe.source(int(t))).astype(int)
+        # A company that meets the benchmark's membership rule but is missing from its snapshot
+        # (a data fault: its home listing invalid or unvalued that week) isn't given 0 - that
+        # would make it every holder's top idea (Meta, Dec 2026: 119 ETFs) - but the weight it
+        # would have had (UniverseWeights.impute); best ideas report each one (RunStats.imputed).
+        bm_region = universe.blend.region if universe.blend else None
+        missing = {
+            int(r["ticker_id"]): float(r["market_cap"]) for r in grouped.to_dict("records")
+            if int(r["ticker_id"]) not in universe.weights and inputs.regions.get(int(r["ticker_id"])) == bm_region
+        }
+        for cid, (w, bid) in universe.impute(missing).items():
+            row = grouped["ticker_id"] == cid
+            grouped.loc[row, "benchmark_weight"] = w
+            grouped.loc[row, "benchmark_id"] = bid
+            grouped.loc[row, "imputed"] = True
     else:
         # self: market-cap weight within the ETF's own holdings, one row per company already.
         total_market_cap = grouped["market_cap"].sum()
@@ -294,6 +345,7 @@ def get_benchmark_weights(
                 cid = master_of.get(h.ticker_id, h.ticker_id)
                 weights[cid] = weights.get(cid, 0.0) + h.weight
         cache[key] = (weights, bm_holdings[0].holding_date if bm_holdings else None)
+        cache[('total', benchmark_id)] = sum(h.market_cap or 0.0 for h in bm_holdings)
     return cache[key]
 
 
@@ -313,13 +365,17 @@ def get_market_weights(benchmark_id: int, as_of_date: date | None, cache: dict) 
     key = ('universe', benchmark_id)
     if key not in cache:
         weights, holding_date = get_benchmark_weights(benchmark_id, as_of_date, cache)
+        blend = benchmark.fetch_by_ids([benchmark_id])
         universe = UniverseWeights(benchmark_id=benchmark_id, holding_date=holding_date,
-                                   weights=dict(weights), benchmark_of={cid: benchmark_id for cid in weights})
+                                   weights=dict(weights), benchmark_of={cid: benchmark_id for cid in weights},
+                                   blend=blend[0] if blend else None, totals={benchmark_id: cache[('total', benchmark_id)]})
         split = benchmark.fetch_split(benchmark_id) if weights else []
         if split:
             snapshots = [(b, *get_benchmark_weights(b.id, as_of_date, cache)) for b in split]
             if benchmark.is_complete_split(split) and all(w and d == holding_date for _b, w, d in snapshots):
+                universe.parts = list(split)
                 for b, style_weights, _d in snapshots:
+                    universe.totals[b.id] = cache[('total', b.id)]
                     for cid, w in style_weights.items():
                         universe.weights[cid] = w
                         universe.benchmark_of[cid] = b.id
@@ -404,20 +460,104 @@ class EtfRunStats:
 @dataclass
 class RunStats:
     etfs: list[EtfRunStats] = field(default_factory=list)
+    # Market-mode best ideas (MODE_MARKET), company -> the ETFs naming it - for data_alerts
+    market_ideas: dict[int, set[int]] = field(default_factory=lambda: defaultdict(set))
+    imputed: dict[int, set[int]] = field(default_factory=lambda: defaultdict(set))       # ... at an imputed benchmark weight
+    zero_weight: dict[int, set[int]] = field(default_factory=lambda: defaultdict(set))   # ... at benchmark weight 0
+    market_dates: dict[int, date] = field(default_factory=dict)   # ETF -> the value_date of its market best ideas
+    alerts: list[str] = field(default_factory=list)
+    alert_companies: dict[int, list[str]] = field(default_factory=dict)   # company -> its alerts (data_alerts)
+    found: list[tuple[int | None, str]] = field(default_factory=list)    # (company, alert) - data_alerts' order
+    rows: list[tuple] = field(default_factory=list)   # the best ideas computed, when not stored (run(store=False))
 
     @property
     def generated(self) -> int:
         return sum(1 for e in self.etfs if e.self_ideas is not None)
 
 
+def _company_label(t: Ticker | None, cid: int) -> str:
+    return f"{t.symbol}:{t.exchange} {t.name}" if t else f"ticker_id={cid}"
+
+
+def data_alerts(stats: RunStats) -> list[tuple[int, str]]:
+    """Symptoms of bad data in the market best ideas, whatever the cause (Meta, Dec 2026: its
+    NASDAQ line flagged invalid, out of the benchmark, every holder's top idea):
+      - a company missing from its benchmark though it meets the membership rule - its weight was
+        imputed (UniverseWeights.impute);
+      - a company config.BestIdeas.ZERO_WEIGHT_ALERT_ETFS or more ETFs name a best idea at benchmark
+        weight 0 (below the large cutoff or too little float - by design, but a large one is worth a look);
+      - a company whose number of ETFs naming it moved config.BestIdeas.APPEARANCE_ALERT_FACTOR-fold and
+        by config.BestIdeas.APPEARANCE_ALERT_MIN_CHANGE or more against the previous cycle (each ETF's
+        latest best ideas before these, within config.BestIdeas.PREVIOUS_CYCLE_DAYS), over the ETFs in
+        both cycles, companies read through their current master - both directions (Meta: FB2A
+        0 -> 119, META 11 -> 0).
+    An alert on a company a fund holds (fund_holding.fetch_held_companies) starts "HELD by <funds>"
+    and comes first: the manager investigates it before the fund trades on it."""
+    previous_dates = best_idea.fetch_previous_dates(stats.market_dates, best_idea.MODE_MARKET, config.BestIdeas.PREVIOUS_CYCLE_DAYS)
+    previous_rows = best_idea.fetch_for_etfs(previous_dates, best_idea.MODE_MARKET)
+    master_of = {tid: mid for tid, (mid, _cap) in ticker.fetch_master_info_by_ids(list({r.ticker_id for r in previous_rows})).items() if mid}
+    previous: dict[int, set[int]] = defaultdict(set)
+    for r in previous_rows:
+        previous[master_of.get(r.ticker_id, r.ticker_id)].add(int(r.provider_etf_id))
+    both = set(previous_dates)
+    now = {cid: etfs & both for cid, etfs in stats.market_ideas.items()}
+    moved = []
+    for cid in set(now) | set(previous):
+        n, p = len(now.get(cid, ())), len(previous.get(cid, ()))
+        if abs(n - p) >= config.BestIdeas.APPEARANCE_ALERT_MIN_CHANGE and max(n, p) >= config.BestIdeas.APPEARANCE_ALERT_FACTOR * max(min(n, p), 1):
+            moved.append((cid, p, n))
+    zero = {cid: etfs for cid, etfs in stats.zero_weight.items() if len(etfs) >= config.BestIdeas.ZERO_WEIGHT_ALERT_ETFS}
+
+    ids = set(stats.imputed) | set(zero) | {cid for cid, _p, _n in moved}
+    by_id = {t.id: t for t in ticker.fetch_by_ids(list(ids))} if ids else {}
+    alerts: list[tuple[int, str]] = []
+    for cid, etfs in sorted(stats.imputed.items(), key=lambda kv: -len(kv[1])):
+        t = by_id.get(cid)
+        cap = f", cap ${t.company_market_cap / 1e9:,.1f}B" if t and t.company_market_cap else ""
+        alerts.append((cid, f"{_company_label(t, cid)}{cap}: missing from its benchmark - weight imputed, a best idea of {len(etfs)} ETF(s)"))
+    for cid, etfs in sorted(zero.items(), key=lambda kv: -len(kv[1])):
+        t = by_id.get(cid)
+        facts = ", ".join(x for x in (
+            f"cap ${t.company_market_cap / 1e9:,.1f}B" if t and t.company_market_cap else "no company cap",
+            f"float {t.float_factor:.0%}" if t and t.float_factor is not None else None,
+            f"region {t.region}" if t and t.region else None,
+        ) if x)
+        alerts.append((cid, f"{_company_label(t, cid)} ({facts}): benchmark weight 0, a best idea of {len(etfs)} ETFs"))
+    for cid, p, n in sorted(moved, key=lambda m: -abs(m[2] - m[1])):
+        alerts.append((cid, f"{_company_label(by_id.get(cid), cid)}: a best idea of {n} ETFs, {p} in the previous cycle"))
+    held = fund_holding.fetch_held_companies() if alerts else {}
+    out = [(cid, f"HELD by {', '.join(held[cid])} - {text}") for cid, text in alerts if cid in held]
+    out += [(cid, text) for cid, text in alerts if cid not in held]
+    for _cid, a in out:
+        log.record_notice(f"Best ideas data alert: {a}")
+    return out
+
+
+def keep_alerts_for(stats: RunStats, company_ids: set[int] | None) -> None:
+    """Keeps the data alerts (RunStats.found -> alerts, alert_companies) on the companies that can
+    enter or leave a fund - `company_ids`: each fund's candidates (model_fund.FundChangesResult.candidates)
+    and holdings - by decision, Dec 2026: an alert on a company no fund can take (SpaceX, 4% float,
+    under every large-cap fund's minimum) isn't the manager's to act on. None keeps them all; an
+    alert on no company (a failed check) is always kept."""
+    kept = [(cid, text) for cid, text in stats.found if company_ids is None or cid is None or cid in company_ids]
+    stats.alerts = [text for _cid, text in kept]
+    stats.alert_companies = {}
+    for cid, text in kept:
+        if cid is not None:
+            stats.alert_companies.setdefault(cid, []).append(text)
+
+
 def summary(stats: RunStats) -> str:
-    """The cron email's section: the totals, then a table of the ETFs."""
+    """The cron email's section: the totals, the data alerts, then a table of the ETFs."""
+    alerts = [f"DATA ALERTS ({len(stats.alerts)}) - check before trusting the funds' changes:",
+              *(f"  ! {a}" for a in stats.alerts), ""] if stats.alerts else []
     return "\n".join([
         "Best ideas",
         f"- {len(stats.etfs):,} ETFs available",
         f"- {stats.generated:,} with best ideas",
         f"- {sum(1 for e in stats.etfs if e.notes):,} with problems",
         "",
+        *alerts,
         table(["ETF", "Date", "Priced", "Self", "Market", "Notes"], [[
             e.etf,
             f"{e.holding_date:%m-%d}" if e.holding_date else "-",
@@ -435,7 +575,7 @@ def record_problem(batch_run_id: int, provider: provider.Provider, etf: provider
     log.record_status(record)
     batch_run_log.insert(batch_run_log.BatchRunLog(batch_run_id=batch_run_id, note=record))
 
-def run(as_of_date: date | None = None) -> RunStats:
+def run(as_of_date: date | None = None, store: bool = True) -> RunStats:
     """
     Generates best ideas for every active provider ETF (status 'active' - the selection rules,
     modules/sec/etf_selection.py). When as_of_date is None (live),
@@ -443,9 +583,11 @@ def run(as_of_date: date | None = None) -> RunStats:
     replay), the benchmarks are resolved as of that date and the holdings are those dated
     before it - what the cron's early run that day has (FMP publishes a day's file in the
     afternoon or evening UTC), so a replayed day never uses a file the live run couldn't.
+    Without `store` (the eve-of-generation check, modules/cron/pre_generation.py) nothing is stored:
+    the best ideas are computed against the latest stored benchmarks for their data alerts only.
     """
-    process_name = 'best_ideas_generator' if as_of_date is None else 'sim_best_ideas_gen'
-    log_prefix = '' if as_of_date is None else f'[sim {as_of_date}] '
+    process_name = ('best_ideas_generator' if as_of_date is None else 'sim_best_ideas_gen') + ('' if store else '_dry_run')
+    log_prefix = ('' if as_of_date is None else f'[sim {as_of_date}] ') + ('' if store else '[dry run] ')
     try:
         batch_run_id = batch_run.insert(batch_run.BatchRun(process=process_name, activation='auto'))
 
@@ -518,9 +660,20 @@ def run(as_of_date: date | None = None) -> RunStats:
                             if universe.weights:
                                 universe_df = _find_best_ideas(part, config.BestIdeas.MAX_BEST_IDEAS_PER_FUND, universe=universe)
                                 rows[best_idea.MODE_MARKET] += best_idea.df_to_rows(universe_df, provider_etf_id=pe.id, value_date=part.holding_date, benchmark_mode=best_idea.MODE_MARKET, part=part.part)
+                                stats.market_dates[pe.id] = part.holding_date
+                                for r in universe_df.to_dict("records"):
+                                    cid = int(r["ticker_id"])
+                                    stats.market_ideas[cid].add(pe.id)
+                                    if r.get("imputed"):
+                                        stats.imputed[cid].add(pe.id)
+                                    elif r["benchmark_weight"] == 0:
+                                        stats.zero_weight[cid].add(pe.id)
 
                     for mode, mode_rows in rows.items():
-                        best_idea.insert_bulk(pe.id, inputs.holding_date, mode, mode_rows)
+                        if store:
+                            best_idea.insert_bulk(pe.id, inputs.holding_date, mode, mode_rows)
+                        else:
+                            stats.rows += mode_rows
                     if best_idea.MODE_SELF in rows:
                         etf_stats.self_ideas = len(rows[best_idea.MODE_SELF])
                     if best_idea.MODE_MARKET in rows:
@@ -531,6 +684,14 @@ def run(as_of_date: date | None = None) -> RunStats:
                     etf_stats.notes.append(f"error: {e}")
 
             log.record_status(f"Completed processing provider {p.name}")
+
+        try:
+            stats.found = list(data_alerts(stats))
+            keep_alerts_for(stats, None)
+        except Exception as e:     # a failed check mustn't lose the best ideas
+            stats.found = [(None, f"the data alert checks failed: {e}")]
+            keep_alerts_for(stats, None)
+            log.record_error(f"{log_prefix}Best ideas data alerts failed: {e}")
 
         batch_run.update_completed_at(batch_run_id)
         log.record_status(f"{log_prefix}Finished Best Ideas Generator batch run on {len(stats.etfs)} etfs.\n")

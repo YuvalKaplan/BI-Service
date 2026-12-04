@@ -55,18 +55,22 @@ def select_holdings(
     if classes is None:
         classes = company_classes([cid for cid, _r, _mc in companies], benchmarks)
 
-    def fits(b: Benchmark, cid: int) -> bool:
-        style, market = classes.get(cid, (None, None))
-        return ((b.style_type in benchmark.BLEND_STYLES or style == b.style_type)
-                and (b.market_class is None or market == b.market_class))
-
     return {
         b.id: [
             (cid, mc) for cid, region, mc in companies
-            if region == b.region and index_funds.passes_large(mc, float_factors.get(cid), cutoffs[b.id]) and fits(b, cid)
+            if region == b.region and index_funds.passes_large(mc, float_factors.get(cid), cutoffs[b.id])
+            and fits(b, *classes.get(cid, (None, None)))
         ]
         for b in benchmarks
     }
+
+
+def fits(b: Benchmark, style: str | None, market: str | None) -> bool:
+    """Whether a company of this style / market class belongs in the benchmark row's style and
+    market class (its region and size aside): 'blend'/'core' any style, else the company's own;
+    no market class any, else the company's own."""
+    return ((b.style_type in benchmark.BLEND_STYLES or style == b.style_type)
+            and (b.market_class is None or market == b.market_class))
 
 
 def store_holdings(b: Benchmark, items: list[tuple[int, float]], holding_date: date) -> float:

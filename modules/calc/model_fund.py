@@ -2,7 +2,7 @@ import log
 import pandas as pd
 from datetime import date, timedelta
 from typing import Any, List, Literal, Optional, cast
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from pydantic import BaseModel, Field, field_validator, model_validator
 from modules import config
@@ -166,6 +166,9 @@ class FundChangesResult:
     fund: FundProtocol
     holdings: List[FundHolding]
     changes: List[FundHoldingChange]
+    # The companies that could enter or leave the fund this run: every idea eligible for it (its
+    # filters passed, scored) and its holdings - the data alerts worth the manager's time
+    candidates: set[int] = field(default_factory=set)
 
 
 # ── Constants ────────────────────────────────────────────────────────────────
@@ -705,7 +708,8 @@ def generate(
     else:
         apply_equal_weights(todays_holdings)
 
-    return FundChangesResult(fund=fund, holdings=todays_holdings, changes=holdings_changed)
+    return FundChangesResult(fund=fund, holdings=todays_holdings, changes=holdings_changed,
+                             candidates=set(fetched_by_id) | held_ticker_ids)
 
 
 def review_half(strategy: Strategy, today: date) -> int:

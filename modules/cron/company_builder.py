@@ -23,6 +23,7 @@ class CompanyBuildStats:
     foreign_currency: list[str] = field(default_factory=list)    # skipped: foreign line quoted in another currency
     foreign_us_issued: list[str] = field(default_factory=list)   # skipped: foreign line with a US ISIN (a US security's mirror)
     foreign_admitted: list[str] = field(default_factory=list)    # foreign line admitted (company not found elsewhere)
+    foreign_home_left_out: list[str] = field(default_factory=list)  # skipped: foreign line of a company whose home line was left out
     duplicate_companies: list[str] = field(default_factory=list) # dropped by the company-level duplicate guard
     us_companies: int = 0
     intl_companies: int = 0
@@ -41,6 +42,9 @@ def summary(stats: CompanyBuildStats) -> str:
         f"- {len(stats.foreign_currency):,} other-currency lines skipped",
         f"- {len(stats.foreign_us_issued):,} US-issued foreign lines skipped",
         f"- {len(stats.duplicate_companies):,} duplicate companies dropped",
+        *([f"- {len(stats.foreign_home_left_out):,} foreign lines skipped - their company's home line was left out "
+           f"(the company is in no benchmark this week; best ideas impute its weight):",
+           *(f"  {x}" for x in stats.foreign_home_left_out)] if stats.foreign_home_left_out else []),
     ])
 
 
@@ -99,11 +103,16 @@ def _screen_foreign_lines(
     foreign: list[ScreenerListing],
     admitted_ids: set[int],
     stats: CompanyBuildStats,
+    screened_ids: set[int] | None = None,
 ) -> list[ScreenerListing]:
     """
     Returns the foreign lines (LINE_FOREIGN) to admit: those whose company isn't already in —
     not a listing of an admitted company (after the master sync), no ISIN shared with
-    one, no company name (depositary descriptors cut) matching one of the same domicile — and
+    one, no company name (depositary descriptors cut) matching one of the same domicile — nor
+    of a company whose home line is in the screen (`screened_ids`) but was left out (invalid,
+    no validated value: foreign_home_left_out): a mirror doesn't stand in for it (Meta, Dec 2026 -
+    its NASDAQ line flagged invalid, its Canadian receipt META.TO entered the International
+    benchmark at the receipts' own $53B; best ideas impute such a company's weight) — and
     whose FMP currency is their exchange's (a line quoted in another currency is a mirror of
     another market's data: Toyota on LSE in JPY), and whose ISIN isn't a US one (a US-issued
     security traded abroad is a mirror of one traded in the US - PCG6 in Frankfurt is Pacific Gas
@@ -115,17 +124,28 @@ def _screen_foreign_lines(
     by_id, company_of = _company_index(all_t)
     by_pair = {(t.symbol, t.exchange): t for t in all_t}
     admitted = {company_of[tid] for tid in admitted_ids if tid in company_of}
+    # The companies of the home lines left out (an invalid listing is left out of the master sync,
+    # so it's a company of its own, and its old siblings may form another group)
+    left_out = {company_of[tid] for tid in (screened_ids or set()) - admitted_ids if tid in company_of} - admitted
     members: dict[int, list[Ticker]] = {}
     for t in all_t:
-        if company_of[t.id] in admitted:
+        if company_of[t.id] in admitted or company_of[t.id] in left_out:
             members.setdefault(company_of[t.id], []).append(t)
-    admitted_isins = {t.isin for ms in members.values() for t in ms if t.isin}
-    names_by_key: dict[tuple[str, str], list[str]] = {}
-    for ms in members.values():
+    isin_company = {t.isin: cid for cid, ms in members.items() for t in ms if t.isin}
+    names_by_key: dict[tuple[str, str], list[tuple[str, int]]] = {}
+    for cid, ms in members.items():
         for t in ms:
             toks = tu.name_tokens(identity.core_name(t.name))
             if toks and t.name:
-                names_by_key.setdefault((t.country or '', toks[0]), []).append(identity.core_name(t.name))
+                names_by_key.setdefault((t.country or '', toks[0]), []).append((identity.core_name(t.name), cid))
+
+    def skip(l: ScreenerListing, cid: int, why: str) -> None:
+        if cid in admitted:
+            stats.foreign_duplicates.append(f"{describe(l)} — {why}")
+        else:
+            master = by_id[cid]
+            stats.foreign_home_left_out.append(f"{describe(l)} — {why}; home line {master.symbol}:{master.exchange} left out"
+                                               + (f" (invalid: {master.invalid[:60]})" if master.invalid else ""))
 
     to_add: list[ScreenerListing] = []
     for l in foreign:
@@ -135,14 +155,14 @@ def _screen_foreign_lines(
         toks = tu.name_tokens(core)
         if known and company_of.get(known.id) in admitted:
             master = by_id[company_of[known.id]]
-            stats.foreign_duplicates.append(f"{describe(l)} — listing of {master.symbol}:{master.exchange}")
+            skip(l, company_of[known.id], f"listing of {master.symbol}:{master.exchange}")
             continue
-        if known and known.isin and known.isin in admitted_isins:
-            stats.foreign_duplicates.append(f"{describe(l)} — ISIN {known.isin}")
+        if known and known.isin and known.isin in isin_company:
+            skip(l, isin_company[known.isin], f"ISIN {known.isin}")
             continue
-        match = next((n for n in names_by_key.get((country, toks[0]), []) if tu.names_match(core, n)), None) if toks else None
+        match = next(((n, cid) for n, cid in names_by_key.get((country, toks[0]), []) if tu.names_match(core, n)), None) if toks else None
         if match:
-            stats.foreign_duplicates.append(f"{describe(l)} — name matches {match}")
+            skip(l, match[1], f"name matches {match[0]}")
             continue
         currency = known.currency if known and known.currency else None
         isin = known.isin if known and known.isin else None
@@ -273,7 +293,7 @@ def run(screen_date: date | None = None, require_value: bool = True) -> CompanyB
         stats.home_lines = len(home)
 
         caps = _listing_caps(home, screen_date, require_value, stats)
-        extra = _screen_foreign_lines(foreign, set(caps), stats)
+        extra = _screen_foreign_lines(foreign, set(caps), stats, {l.ticker_id for l in home if l.ticker_id})
         if extra:
             screener.register_listings(extra)
             valuation.store_values(valuation.targets_for_listings(extra), screen_date)

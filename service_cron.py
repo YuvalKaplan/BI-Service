@@ -6,9 +6,10 @@ from modules.object.exit import cleanup
 from modules.core.db import db_pool_instance, ENVIRONMENT
 from modules.core import sender, text_format
 from modules.calc.model_fund import results_to_string
-from modules.cron import categorize_downloader, etf_downloader, best_ideas_generator, funds_update, benchmark_generator, screener, company_builder, market_split, schedule
+from modules.cron import categorize_downloader, etf_downloader, best_ideas_generator, funds_update, benchmark_generator, screener, company_builder, market_split, pre_generation, schedule
 from modules.ticker import esg, free_float, index_funds, master, refresh, style, valuation
 from modules.sec import etf_selection, ncen
+from modules.object import fund_holding
 
 atexit.register(cleanup)
 
@@ -36,6 +37,7 @@ if __name__ == '__main__':
         # The email's sections (modules/core/text_format.py): a title line, then one short "- "
         # bullet per fact, and tables - sent as HTML too, where a phone keeps a table's columns.
         sections: list[str] = []
+        alerts: list[str] = []      # the generation day's data issues, counted in the email's subject
 
         # A moved generation is reported on its usual day (why nothing is generated) and on the day it runs.
         generation_note = schedule.generation_note(run_day)
@@ -135,6 +137,19 @@ if __name__ == '__main__':
                 f"- {total_esg:,} ESG tickers refreshed",
             ]))
 
+        # The day before the generation day (after its daily steps): the pre-generation check - the
+        # funds' holdings and a best ideas dry run against the latest stored benchmarks, nothing
+        # stored - in an email of its own, so the manager can fix bad data before the funds trade on it.
+        if schedule.is_generation_eve(run_day):
+            try:
+                check = pre_generation.run(run_day)
+                report = pre_generation.summary(check)
+                sender.send_admin(subject=pre_generation.subject(check), message=report, html=text_format.to_html(report))
+            except Exception as e:
+                log.record_error(f"Pre-generation check failed: {e}")
+                sender.send_admin(subject="ACTION NEEDED: the pre-generation check failed",
+                                  message=f"The pre-generation check failed with error:\n{e}\n")
+
         if generation:
             # The generators, after the daily steps above (which stored and valued the screen): the
             # listings' free floats and companies' float factors (the note/preferred lines the
@@ -191,13 +206,46 @@ if __name__ == '__main__':
                 sender.send_admin(subject="Best Ideas Cron Failed", message=f"Failed on best ideas processing with error:\n{e}\n\n")
                 raise e
 
-            sections.append(best_ideas_generator.summary(ideas))
+            # Its section is written after the funds update: its data alerts are kept only for the
+            # companies that can enter or leave a fund (best_ideas_generator.keep_alerts_for).
+            ideas_section = len(sections)
+            sections.append("")
+
+            # The funds' holdings checked again before they trade (the eve's check, on today's data).
+            try:
+                held, issues = pre_generation.holding_issues(run_day)
+                if issues:
+                    alerts += [f"{i.fund}: {i.company}" for i in issues]
+                    sections.append("\n".join(pre_generation.holdings_section(issues, held)))
+            except Exception as e:
+                log.record_error(f"Holdings check failed: {e}")
+                alerts.append(f"the holdings check failed: {e}")
 
             try:
                 results = funds_update.run()
             except Exception as e:
                 sender.send_admin(subject="Best Ideas Cron Failed", message=f"Failed on model fund update with error:\n{e}\n\n")
                 raise e
+
+            try:
+                best_ideas_generator.keep_alerts_for(
+                    ideas, {c for r in results for c in r.candidates} | set(fund_holding.fetch_held_companies()))
+            except Exception as e:
+                log.record_error(f"Data alert filter failed, every alert kept: {e}")
+            sections[ideas_section] = best_ideas_generator.summary(ideas)
+            alerts += ideas.alerts
+
+            # The funds' changes made on faulty data (a data problem or a data alert on the company):
+            # the eve's preview checked the expected ones, this the actual ones.
+            if results:
+                try:
+                    faulty = pre_generation.change_issues(results, run_day, ideas.alert_companies)
+                    if faulty:
+                        alerts += [f"{i.fund}: {i.direction} {i.company}" for i in faulty]
+                        sections.append("\n".join(pre_generation.changes_section(faulty, "Fund changes")))
+                except Exception as e:
+                    log.record_error(f"Fund changes check failed: {e}")
+                    alerts.append(f"the fund changes check failed: {e}")
 
             # One section, the funds divided from each other.
             if results:
@@ -211,8 +259,11 @@ if __name__ == '__main__':
         ]
         if generation_note:
             run_lines.append(f"- {generation_note}")
+        if alerts:
+            run_lines.append(f"- {len(alerts)} DATA ALERT(S): see the best ideas and fund holdings sections")
         message = f"\n\n{SECTION_DIVIDER}\n\n".join(["\n".join(run_lines), *sections]) + "\n"
-        sender.send_admin(subject="Best Ideas Cron Completed", message=message, html=text_format.to_html(message))
+        subject = f"Best Ideas Cron Completed - {len(alerts)} data alert(s)" if alerts else "Best Ideas Cron Completed"
+        sender.send_admin(subject=subject, message=message, html=text_format.to_html(message))
 
     except Exception as e:
         log.record_error(f"Error in Best Ideas cron service: {e}")
