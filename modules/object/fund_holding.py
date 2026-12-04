@@ -25,6 +25,29 @@ def fetch_funds_holdings(fund_id: int, eval_date: date) -> List[FundHolding]:
         raise Exception(f"Error fetching the Fund Holdings from the DB: {e}")
 
 
+def fetch_held_companies() -> dict[int, list[str]]:
+    """{company (current master) ticker_id: the names of the active funds holding it} over each
+    active fund's latest holdings - the data alerts flag a company a fund holds first."""
+    try:
+        with db_pool_instance.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT DISTINCT COALESCE(t.master_ticker_id, t.id), f.name
+                    FROM fund f
+                    JOIN fund_holding fh ON fh.fund_id = f.id
+                     AND fh.holding_date = (SELECT MAX(holding_date) FROM fund_holding WHERE fund_id = f.id)
+                    JOIN ticker t ON t.id = fh.ticker_id
+                    WHERE f.active
+                    ORDER BY 2;
+                """)
+                out: dict[int, list[str]] = {}
+                for cid, name in cur.fetchall():
+                    out.setdefault(cid, []).append(name)
+                return out
+    except Error as e:
+        raise Exception(f"Error fetching the funds' held companies: {e}")
+
+
 def fetch_first_holding_date(fund_id: int) -> date | None:
     """The fund's inception date: its earliest fund_holding date."""
     try:

@@ -11,14 +11,25 @@ from modules.sec import etf_selection
 from modules.ticker import company, index_funds
 
 
-def build_shared_context(as_of_date: date, look_back_days: int) -> tuple[pd.DataFrame, dict]:
+def build_shared_context(as_of_date: date, look_back_days: int,
+                         extra_rows: list[tuple] | None = None) -> tuple[pd.DataFrame, dict]:
     """
     Builds the (all_best_ideas_df, mc_map) inputs shared by every fund for a given
     as_of_date. Computed once per run/date and passed into activate_fund() rather
     than recomputed per fund. look_back_days must cover the longest look-back
-    (recalc_frequency_days) of the funds it's used for.
+    (recalc_frequency_days) of the funds it's used for. extra_rows: best ideas not stored
+    (best_idea.df_to_rows tuples - the pre-generation check's dry run), added to the stored ones;
+    being the newest, they're each ETF's latest (model_fund.fund_best_ideas).
     """
     all_best_ideas_df = best_idea.fetch_all_as_df(as_of_date=as_of_date, look_back_days=look_back_days)
+    if extra_rows:
+        # An ETF / date / mode the extra rows recompute replaces its stored rows (an ETF whose
+        # holdings didn't change since the last generation would otherwise count twice).
+        extra_keys = {(r[0], r[2], r[7]) for r in extra_rows}
+        if not all_best_ideas_df.empty:
+            stored_keys = list(zip(all_best_ideas_df['provider_etf_id'], all_best_ideas_df['value_date'], all_best_ideas_df['benchmark_mode']))
+            all_best_ideas_df = all_best_ideas_df[[k not in extra_keys for k in stored_keys]]
+        all_best_ideas_df = pd.concat([all_best_ideas_df, best_idea.rows_as_df(extra_rows, as_of_date)], ignore_index=True)
     all_best_ideas_df = model_fund.resolve_canonical_ticker_ids(all_best_ideas_df)
 
     # A multi-listing company's master is measured by the company's cap as of the date (its
@@ -64,7 +75,30 @@ def activate_fund(
     mc_map: dict,
 ) -> model_fund.FundChangesResult | None:
     """
-    Updates a single fund's holdings for as_of_date and persists the result.
+    Updates a single fund's holdings for as_of_date and persists the result (compute_fund).
+    """
+    computed = compute_fund(fund_id, as_of_date, all_best_ideas_df, mc_map)
+    if computed is None:
+        return None
+    results, strategy, fund_ideas_df = computed
+    fund_holding.insert_fund_holding(results.holdings)
+    fund_holding_change.insert_fund_changes(results.changes)
+    _record_fund_analysis(fund_id, as_of_date, strategy, fund_ideas_df)
+
+    log.record_status(model_fund.results_to_string(results))
+    return results
+
+
+def compute_fund(
+    fund_id: int,
+    as_of_date: date,
+    all_best_ideas_df: pd.DataFrame,
+    mc_map: dict,
+) -> tuple[model_fund.FundChangesResult, model_fund.Strategy, pd.DataFrame] | None:
+    """
+    A single fund's holdings and changes for as_of_date, nothing stored: (the result, its
+    strategy, the best ideas it drew on) - activate_fund stores it, the pre-generation check
+    previews it.
     Returns None if the fund's run interval (strategy.run_interval_days: recalc_frequency_days, or half
     of it for a staggered fund, whose halves are each reviewed every recalc_frequency_days) hasn't
     elapsed since its last recalculation (the fund's holdings are left untouched). It's counted
@@ -102,13 +136,7 @@ def activate_fund(
         all_best_ideas_df=fund_ideas_df,
         mc_map=mc_map,
     )
-
-    fund_holding.insert_fund_holding(results.holdings)
-    fund_holding_change.insert_fund_changes(results.changes)
-    _record_fund_analysis(fund_id, as_of_date, strategy, fund_ideas_df)
-
-    log.record_status(model_fund.results_to_string(results))
-    return results
+    return results, strategy, fund_ideas_df
 
 
 def _to_current_masters(holdings: list) -> None:

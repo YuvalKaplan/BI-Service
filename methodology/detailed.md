@@ -170,7 +170,7 @@ So TSMC, ASML, Shopify, PDD, Trip.com and Spotify are International, while Accen
 
 Market caps feed every weight, so they are validated rather than taken as quoted:
 
-- **Cross-check against history.** Each day's value is checked against the stored values for the previous three weeks; a disagreement withholds the new value (a vendor revision is recognised and accepted, and so is a share-count update after a filing: market caps up to 15% off with every price agreeing). A listing without a good value for 5 days is excluded, and re-checked every week, so an exclusion lasts only while the disagreement does.
+- **Cross-check against history.** Each day's value is checked against the stored values for the previous three weeks; a disagreement withholds the new value (a vendor revision is recognised and accepted, and so is a share-count update after a filing: market caps up to 15% off with every price agreeing). A larger difference in market caps alone – every price agreeing – is a disagreement about the share count, and the vendor's own other sources decide it: its live quote and its quarterly financials. If both agree with our history, the vendor's history is repaired to our share count; if both agree with the vendor's history, ours is rewritten from it; otherwise the value is withheld. In November 2026 the vendor's history for Meta moved to 2.95B shares while its quote and financials stayed at 2.55B; before this rule Meta's main listing was excluded for it. A listing without a good value for 5 days is excluded, and re-checked every week, so an exclusion lasts only while the disagreement does.
 - **Glitch repair.** Vendor market-cap histories occasionally jump by a wrong unit (pence vs pounds) or share count for days or months. A cap that moves threefold in a day without its price moving is a glitch; the listing's current share count arbitrates which side is wrong, and the bad values are repaired at price × the correct share count.
 - **Share-count verification.** When the quoted share count and the history disagree (typically after a merger or buyback), a second source – quarterly financials, or the total-market index funds' holdings – decides which is right before the history is rewritten. The index funds hold only the free float, so they can show that a share count is too low (they hold more shares than the history says exist) but never that it is too high; they are used only that way.
 - **Index cross-check.** An index fund cannot hold more of a company than exists, so a company the index funds value at ≥ 1.15× our cap is flagged and its share count re-verified before the benchmarks are formed.
@@ -282,7 +282,7 @@ The reference is decided by the **company's** region, style and market, never by
 - **The style benchmarks would favour International companies.** US companies are measured against their own style's benchmark, where a large company weighs 1.75× (growth) to 2.3× (value) its weight in the whole US market; International companies against their own market's (developed or emerging). Ranked together, US holdings would show smaller overweights and the International ones would crowd the top 10. Ranked within each part, a US company competes only with US companies measured the same way.
 - **Ranks would not compare.** One top 10 across both regions spreads a Global manager's ideas over the fund's two regional lists at lower ranks (2, 5, 9 rather than 1, 2, 3), so in the consensus score ([§9](#9-building-a-fund)) a Global manager would count for less than a regional one. Each part's own top 10 scores like a regional manager's list, in its own region only.
 
-**What the market measure implies.** A stock outside the benchmark (below the large-cap line) has a reference weight of zero, so its whole ETF weight is active weight. Large-cap funds therefore apply the size test themselves ([§9](#9-building-a-fund)) so these never enter as new buys.
+**What the market measure implies.** A stock outside the benchmark (below the large-cap line) has a reference weight of zero, so its whole ETF weight is active weight. Large-cap funds therefore apply the size test themselves ([§9](#9-building-a-fund)) so these never enter as new buys. A company that qualifies for the benchmark but is missing from it through a data fault is given the weight it would have had instead ([§12](#data-checks-before-each-recalculation)).
 
 ## 9. Building a fund
 
@@ -423,6 +423,20 @@ For any fund and date, a **methodology export** can produce a set of spreadsheet
 
 A **simulation** replays the same rules week by week over the holdings collected so far, using each date's own market caps and benchmarks, to show how a fund would have been built and changed from a chosen start date.
 
+### Data checks before each recalculation
+
+Bad data would become a buy or a sell, so the data is checked twice before the model portfolio is recalculated, and every finding goes to the manager:
+
+- **The day before.** The current holdings of every fund are checked – a listing of the company excluded for bad data, no validated market cap for 5 days, a company missing from its benchmark although it qualifies, a company now in a region the fund doesn't take – and the week's best ideas are computed in advance from the latest holdings, without being stored, to raise the alerts below. The model portfolio is then recalculated in advance from them, and **every company it would buy or sell** is checked the same way: a change resting on faulty data, or on a company with an alert, is listed first. The manager gets a day to investigate and correct the data before it is used.
+- **On the day.** The same alerts are raised from the week's best ideas, the holdings are checked again before the model portfolio is recalculated, and every buy and sell after it:
+  - a company whose reference weight had to be estimated (below);
+  - a company five or more managers name as a best idea at a reference weight of zero;
+  - a company whose number of managers naming it changed threefold, and by at least ten, from the previous week – in either direction.
+
+Alerts are raised only on companies that could enter or leave a model portfolio – those that pass a fund's own filters, and its holdings: a company no fund can buy, such as one with too little float for large cap, is no decision for the manager. An alert on a company a fund already holds comes first. Nothing is held back automatically: the checks are for the manager to act on.
+
+**A company missing from its benchmark.** A company that meets a benchmark's membership rule – the large-cap line and the minimum float – but is missing from that week's benchmark has been left out by a data fault, typically its main listing excluded that week. Its reference weight is not taken as zero: that would make its whole ETF weight an overweight, and nearly every manager holding it would name it a best idea. It is given the weight it would have had – its market cap ÷ (the benchmark's total + its market cap) – and an alert is raised. In December 2026, before this rule, Meta was left out of the US benchmarks this way: 119 managers named it a best idea, against 11 the week before, and it entered the Global fund's model portfolio.
+
 ## 13. Design decisions and known limitations
 
 **Design decisions**
@@ -521,6 +535,9 @@ A **simulation** replays the same rules week by week over the holdings collected
 | Market cap window | ± 5 days of the holdings date |
 | Maximum active weight | 20% |
 | Best ideas per ETF | 10 |
+| Alert: zero reference weight | named by 5 or more managers |
+| Alert: change in the number of managers | threefold and by 10 or more, against the previous week |
+| Alert: holding without a market cap | 5 days |
 
 ### Funds
 

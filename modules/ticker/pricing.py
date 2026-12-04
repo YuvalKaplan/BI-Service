@@ -12,6 +12,7 @@ from modules.object.ticker_value import TickerValue, fetch_values_for_ticker, fe
 from modules.ticker import util as tu
 
 REVISION, BASIS, SHARES = 'revision', 'basis', 'shares'
+OURS, FMP = 'ours', 'fmp'   # arbitrate_share_count's verdicts: which history's share count FMP's quote and financials back
 MISMATCH_REASON = "Price/market cap mismatch vs FMP history"   # how ticker.invalid starts for a mismatch
 
 
@@ -442,6 +443,52 @@ def mismatch_kind(mismatches: list[Mismatch]) -> str | None:
     return None
 
 
+def share_count_ratio(mismatches: list[Mismatch]) -> float | None:
+    """stored / fetched when only market caps are off - every price agrees - by a steady factor
+    (within config.Pricing.BASIS_SPREAD): the two histories differ in share count alone. Else None."""
+    if not mismatches or {m.field for m in mismatches} != {'market_cap'}:
+        return None
+    ratios = [m.stored_value / m.fetched_value for m in mismatches if m.stored_value and m.fetched_value]
+    if not ratios or len(ratios) < len(mismatches) or max(ratios) / min(ratios) > config.Pricing.BASIS_SPREAD:
+        return None
+    return statistics.median(ratios)
+
+
+def arbitrate_share_count(
+    symbol: str, fetched: dict[date, tuple[float, float]], mismatches: list[Mismatch], ratio: float,
+) -> tuple[str | None, float | None]:
+    """Which share count FMP's own other sources back when its history and ours differ in share
+    count alone (share_count_ratio): (OURS | FMP | None, the quote's share count). FMP's live quote
+    (profile market cap / price - the history's units) and its quarterly financials (weighted
+    shares) must both agree, within config.Refresh.FINANCIALS_TOLERANCE, with one count and not the other.
+    Meta, Nov 2026: FMP's history moved from 2.552B to 2.946B shares on 23 Nov while its quote
+    (2.556B) and financials (2.552B) stayed on ours - the history was wrong, and flagging Meta's
+    NASDAQ line invalid took Meta out of the benchmarks. Three FMP calls, only on such a mismatch."""
+    d = max(m.value_date for m in mismatches)
+    price = fetched.get(d, (None, None))[0]
+    raw = api_stocks.get_stock_historic_market_cap(symbol, d, d)
+    raw_cap = next((float(r["marketCap"]) for r in raw if r.get("date") == d.isoformat()), None) if isinstance(raw, list) else None
+    profile = api_stocks.get_stock_profile(symbol)
+    if not price or not raw_cap or not isinstance(profile, dict):
+        return None, None
+    cap, quote_price = profile.get('marketCap'), profile.get('price')
+    if not cap or not quote_price or cap <= 0 or quote_price <= 0:
+        return None, None
+    history, ours, quote = raw_cap / price, raw_cap / price * ratio, cap / quote_price
+    financial = api_stocks.get_quarterly_weighted_shares(symbol)
+    unit = tu.minor_unit_factor(profile.get('currency'))
+
+    def backed(count: float) -> bool:
+        return (abs(quote / count - 1) <= config.Refresh.FINANCIALS_TOLERANCE and bool(financial)
+                and abs(financial / (count * unit) - 1) <= config.Refresh.FINANCIALS_TOLERANCE)
+
+    if backed(ours) and not backed(history):
+        return OURS, quote
+    if backed(history) and not backed(ours):
+        return FMP, quote
+    return None, quote
+
+
 def build_mismatch_reason(mismatches: list[Mismatch]) -> str:
     parts = [
         f"{m.value_date} {m.field}: stored={m.stored_value:.4g} fetched={m.fetched_value:.4g} ({m.pct_diff:.1%} diff)"
@@ -516,6 +563,29 @@ def store_validated_ticker_value(
         )
         mismatches = compare_overlap(ticker_id, fetched, stored)
         kind = mismatch_kind(mismatches) if mismatches else None
+
+        # Only the share count differs, by more than a verified count would let pass: FMP's quote and
+        # financials decide which history is right before ours is rewritten (BASIS) or withheld
+        # and flagged invalid (None) - FMP's history can be the wrong side (Meta, Nov 2026).
+        ratio = share_count_ratio(mismatches) if kind != REVISION else None
+        if ratio and _ratio(ratio, 1.0) >= config.Pricing.SHARE_COUNT_TOLERANCE:
+            verdict, quote_shares = arbitrate_share_count(symbol, fetched, mismatches, ratio)
+            if verdict == OURS:
+                ticker.update_verified_shares(ticker_id, quote_shares)
+                verified_shares = quote_shares
+                log.record_notice(f"FMP history of ticker_id={ticker_id} ({symbol}) on another share count than its quote and "
+                                  f"financials ({build_mismatch_reason(mismatches)}): verified share count set to "
+                                  f"{quote_shares:,.0f}, its history repaired to it")
+                fetched = fetch_price_and_market_cap_history(
+                    symbol, value_date - timedelta(days=config.Pricing.OUTLIER_CONTEXT_DAYS), value_date, currency=currency,
+                    log_outliers=False, reference_shares=reference_shares, verified_shares=verified_shares,
+                )
+                if isinstance(fetched, str) or value_date not in fetched:
+                    return None
+                mismatches = compare_overlap(ticker_id, fetched, stored)
+                kind = mismatch_kind(mismatches) if mismatches else None
+            elif verdict == FMP:
+                kind = SHARES    # ours is the wrong one: rewritten from FMP's history
 
         if kind == REVISION:
             for d in {m.value_date for m in mismatches}:

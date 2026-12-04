@@ -240,6 +240,19 @@ def fetch_by_ids(ids: list[int]) -> list[Ticker]:
     except Error as e:
         raise Exception(f"Error fetching Tickers by ids from the DB: {e}")
 
+def fetch_invalid_by_isins(isins: list[str]) -> list[Ticker]:
+    """The invalid tickers carrying any of these ISINs."""
+    if not isins:
+        return []
+    try:
+        with db_pool_instance.get_connection() as conn:
+            with conn.cursor(row_factory=class_row(Ticker)) as cur:
+                cur.execute("SELECT * FROM ticker WHERE isin = ANY(%s) AND invalid IS NOT NULL ORDER BY id;", (isins,))
+                return cur.fetchall()
+    except Error as e:
+        raise Exception(f"Error fetching invalid tickers by ISIN: {e}")
+
+
 def fetch_by_isin_and_symbol(isin: str, symbol: str, exchange: str | None = None) -> Ticker | None:
     """Fetch by ISIN + base symbol (suffix stripped) + optional exchange.
     Handles cross-listed stocks that share an ISIN across exchanges."""

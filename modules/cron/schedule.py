@@ -96,6 +96,12 @@ def is_generation_day(d: date) -> bool:
     return generation_day(d) == d
 
 
+def is_generation_eve(d: date) -> bool:
+    """Whether the next day is a generation day: the pre-generation check's day
+    (modules/cron/pre_generation.py), a day before the funds trade, moving with the generation."""
+    return is_generation_day(d + timedelta(days=1))
+
+
 def generation_days_between(start: date, end: date) -> list[date]:
     """Every generation day in [start, end] (the sim), with the holidays read once for the range."""
     first = week_start(start)

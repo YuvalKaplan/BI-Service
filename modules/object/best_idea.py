@@ -118,6 +118,29 @@ def fetch_for_etfs(etf_value_dates: dict[int, date], benchmark_mode: str) -> Lis
         raise Exception(f"Error fetching best ideas for ETFs: {e}")
 
 
+def fetch_previous_dates(etf_value_dates: dict[int, date], benchmark_mode: str, look_back_days: int) -> dict[int, date]:
+    """{provider_etf_id: the latest value_date of its stored best ideas (benchmark_mode) before
+    the given one, within look_back_days} - the previous calculation cycle's."""
+    if not etf_value_dates:
+        return {}
+    try:
+        with db_pool_instance.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT e.provider_etf_id, MAX(bi.value_date)
+                    FROM unnest(%s::int[], %s::date[]) AS e(provider_etf_id, value_date)
+                    JOIN best_idea bi ON bi.provider_etf_id = e.provider_etf_id AND bi.benchmark_mode = %s
+                     AND bi.value_date < e.value_date AND bi.value_date >= e.value_date - %s
+                    GROUP BY e.provider_etf_id;
+                    """,
+                    (list(etf_value_dates.keys()), list(etf_value_dates.values()), benchmark_mode, look_back_days),
+                )
+                return {etf_id: d for etf_id, d in cur.fetchall()}
+    except Error as e:
+        raise Exception(f"Error fetching the previous best-idea dates: {e}")
+
+
 @dataclass
 class BestIdeaRanked:
     """One company's aggregate over a fund's ETFs (model_fund._filter_and_aggregate): its score
@@ -145,7 +168,26 @@ def fetch_all_as_df(as_of_date: date, look_back_days: int) -> pd.DataFrame:
     market_cap is the listing's own latest cap within 10 days; funds_update.build_shared_context
     replaces it with the company's cap as of the date for multi-listing companies' masters.
     """
-    sql = """
+    return _ideas_df(_IDEAS_SQL.format(source="best_idea"), {'date': as_of_date, 'look_back_days': look_back_days})
+
+
+def rows_as_df(rows: list[tuple], as_of_date: date) -> pd.DataFrame:
+    """fetch_all_as_df's DataFrame for best-idea rows not stored (df_to_rows tuples - the
+    pre-generation check's dry run, modules/cron/pre_generation.py), with the same ticker
+    attributes, market caps and active-ETF filter, as of as_of_date."""
+    if not rows:
+        return pd.DataFrame()
+    cols = list(zip(*rows))
+    source = ("(SELECT * FROM unnest(%(etf)s::int[], %(tid)s::int[], %(vd)s::date[], %(rk)s::int[], %(dl)s::float8[], "
+              "%(md)s::text[], %(pt)s::text[]) AS r(provider_etf_id, ticker_id, value_date, ranking, delta, benchmark_mode, part))")
+    return _ideas_df(_IDEAS_SQL.format(source=source), {
+        'date': as_of_date, 'look_back_days': 3650,
+        'etf': list(cols[0]), 'tid': list(cols[1]), 'vd': list(cols[2]), 'dl': list(cols[5]),
+        'rk': list(cols[6]), 'md': list(cols[7]), 'pt': list(cols[8]),
+    })
+
+
+_IDEAS_SQL = """
         SELECT
             bi.provider_etf_id,
             bi.ticker_id,
@@ -164,7 +206,7 @@ def fetch_all_as_df(as_of_date: date, look_back_days: int) -> pd.DataFrame:
             tv.market_cap,
             bi.part,
             COALESCE(bi.part, pe.region) AS etf_region
-        FROM best_idea bi
+        FROM {source} bi
         JOIN ticker t ON t.id = bi.ticker_id
         JOIN provider_etf pe ON pe.id = bi.provider_etf_id AND pe.status = 'active'
         LEFT JOIN LATERAL (
@@ -178,12 +220,14 @@ def fetch_all_as_df(as_of_date: date, look_back_days: int) -> pd.DataFrame:
         WHERE bi.value_date BETWEEN %(date)s - %(look_back_days)s * INTERVAL '1 day' AND %(date)s
           AND t.invalid IS NULL
         ORDER BY bi.provider_etf_id, bi.value_date, bi.part NULLS FIRST, bi.ranking ASC
-    """
+"""
+
+
+def _ideas_df(sql: str, params: dict) -> pd.DataFrame:
     try:
         with db_pool_instance.get_connection() as conn:
             with conn.cursor() as cur:
-                cur.execute(sql, {'date': as_of_date, 'look_back_days': look_back_days,
-                                  'cap_window_days': config.FundsUpdate.COMPANY_CAP_WINDOW_DAYS})
+                cur.execute(sql, {**params, 'cap_window_days': config.FundsUpdate.COMPANY_CAP_WINDOW_DAYS})
                 rows = cur.fetchall()
                 cols = [desc[0] for desc in cur.description] if cur.description else []
         return pd.DataFrame(rows, columns=cols)

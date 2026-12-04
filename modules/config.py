@@ -334,6 +334,18 @@ class BestIdeas:
     LOOK_BACK_WINDOW = EtfSelection.MAX_HOLDINGS_AGE_DAYS  # an active ETF's holdings are never older
     MAX_BEST_IDEAS_PER_FUND = 10          # best ideas per ETF (ranks 1 - 10)
     HOLDING_DELTA_LIMIT_DROP_OFF = 0.20   # an active weight above this is left out (delta>limit)
+    # Data alerts (best_ideas_generator.data_alerts, the cron email) - symptoms of bad data, whatever the cause:
+    ZERO_WEIGHT_ALERT_ETFS = 5            # a company this many ETFs rank as a best idea at benchmark weight 0
+    APPEARANCE_ALERT_FACTOR = 3.0         # a company's ETF count (market best ideas) this many times the previous
+                                          # cycle's, or a third of it ...
+    APPEARANCE_ALERT_MIN_CHANGE = 10      # ... and moving by at least this many ETFs
+    PREVIOUS_CYCLE_DAYS = 21              # the previous cycle: an ETF's latest best ideas this many days before the current
+
+
+class PreGeneration:
+    """The pre-generation check (modules/cron/pre_generation.py: the day before the generation day, and
+    its holdings part again on the generation day before the funds update)."""
+    STALE_VALUE_DAYS = 5        # a held company with no market cap for this many days is an issue
 
 
 class FundsUpdate:
