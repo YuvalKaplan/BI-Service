@@ -212,7 +212,7 @@ The breakpoints therefore move with the market: when markets rise, so does the l
 
 ### The reference benchmarks
 
-Six synthetic benchmarks are rebuilt weekly from the full screened universe (every listed company above the screening threshold, across ~40 exchanges):
+Six synthetic benchmarks are rebuilt weekly from the full screened universe (every listed company above the screening threshold, across ~50 exchanges – every market the index funds hold large companies in, where the data provider screens it):
 
 | Benchmark | Members |
 |-----------|---------|

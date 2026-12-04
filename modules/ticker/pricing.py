@@ -259,14 +259,14 @@ def clean_market_caps(
     With `verified_shares` (ticker.verified_shares: FMP's quote and a second source — its
     financials or the index funds — agree on a count its history doesn't; see
     refresh.verify_share_count), every value of the history's latest run (_latest_run) whose
-    implied share count is config.Pricing.SHARE_COUNT_TOLERANCE-fold off it is first set to price x
+    implied share count is config.Pricing.VERIFIED_REPAIR_TOLERANCE-fold off it is first set to price x
     verified_shares — on every fetch, so the daily validation compares like with like — and it
     serves as the reference.
     """
     prices = prices or {}
     if verified_shares and prices:
         off = sorted(d for d in _latest_run(series, prices)
-                     if _ratio(series[d] / prices[d], verified_shares) >= config.Pricing.SHARE_COUNT_TOLERANCE)
+                     if _ratio(series[d] / prices[d], verified_shares) >= config.Pricing.VERIFIED_REPAIR_TOLERANCE)
         if off:
             series = {**series, **{d: prices[d] * verified_shares for d in off}}
             if symbol and log_outliers:

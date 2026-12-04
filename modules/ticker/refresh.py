@@ -7,9 +7,13 @@ from modules.object import ticker, ticker_value
 from modules.object.ticker import Ticker
 from modules.ticker import company, pricing
 from modules.ticker import util as tu
-from modules.ticker.resolver import TickerResolver, profile_invalid_reason
+from modules.ticker.resolver import TickerResolver, profile_invalid_reason, NOT_TRADING
 
-UPDATED, INVALID = 'updated', 'invalid'
+UPDATED, INVALID, STILL_INVALID = 'updated', 'invalid', 'still_invalid'
+# Invalid states that can end, so their tickers are re-checked with the stale ones: a listing
+# registered before its first trade (Anthropic's NASDAQ line, the day before its IPO on 19 Nov
+# 2026 - never re-checked, its Canadian receipt stood in for it in the benchmark) or suspended.
+RECHECK_REASONS = (NOT_TRADING,)
 
 
 def refresh_ticker_profiles(include_invalid: bool = False, recheck_reasons: list[str] | None = None) -> tuple[int, int, int]:
@@ -26,7 +30,8 @@ def refresh_ticker_profiles(include_invalid: bool = False, recheck_reasons: list
     registration). A ticker whose profile lookup itself returns an invalid/error response is also
     marked invalid (rather than merely logged and retried forever), since fetch_stale_tickers()
     already excludes already-invalid tickers by default — pass include_invalid=True to retry
-    them too (a ticker that checks out fine on retry has its invalid flag cleared). With
+    them too (a ticker that checks out fine on retry has its invalid flag cleared); one marked
+    not trading (RECHECK_REASONS) is always retried, and counted only if newly invalid. With
     recheck_reasons only the tickers marked invalid for one of those reasons are checked, however
     recently (after a rule change: the old name rule's 'Fund or ETF' — include_invalid would also
     clear the price-mismatch flags without repairing those histories).
@@ -41,7 +46,7 @@ def refresh_ticker_profiles(include_invalid: bool = False, recheck_reasons: list
     if recheck_reasons:
         tickers = ticker.fetch_invalid_for(recheck_reasons)
     else:
-        tickers = ticker.fetch_stale_tickers(include_invalid=include_invalid)
+        tickers = ticker.fetch_stale_tickers(include_invalid=include_invalid, recheck_reasons=RECHECK_REASONS)
 
     today = date.today()
     stored_values = ticker_value.fetch_price_and_cap_series_between([t.id for t in tickers], config.Pricing.VALUE_HISTORY_START, today)
@@ -99,7 +104,9 @@ def _refresh_one(t: Ticker, full_symbol: str, stored: tuple[dict[date, float], d
 
     ticker.update_invalid(t.id, invalid_reason)  # clears it if the retry now checks out fine
     if invalid_reason:
-        return INVALID, False
+        return (STILL_INVALID if t.invalid == invalid_reason else INVALID), False
+    if t.invalid:
+        log.record_notice(f"Ticker profile refresh: {full_symbol} valid again (was: {t.invalid})")
 
     # Values are converted to USD from the listing's currency (util.listing_currency):
     # when that changes, the stored history was converted from the old one.
