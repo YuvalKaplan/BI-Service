@@ -29,6 +29,7 @@ class EtfInputs:
     market_cap_values: list
     master_info: dict[int, tuple[int | None, float | None]]
     regions: dict[int, str | None] = field(default_factory=dict)   # company (master) id -> ticker.region
+    unscreened: set[int] = field(default_factory=set)              # companies with no listing on a screened exchange
     unpriced_ticker_ids: list[int] = field(default_factory=list)
     quarantined: list[QuarantinedHolding] = field(default_factory=list)
     total_holdings: int = 0                        # after aggregation, excluding quarantined
@@ -130,6 +131,7 @@ def prepare_etf_inputs(pe: provider_etf.ProviderEtf, up_to_date: date | None = N
         market_cap_values=market_cap_values,
         master_info=master_info,
         regions=ticker.fetch_regions_by_ids(list(company_ids)),
+        unscreened=ticker.fetch_unscreened_companies(list(company_ids), list(config.Screener.SCREENER_EXCHANGES)),
         unpriced_ticker_ids=[h.ticker_id for h in holdings if h.ticker_id and h.ticker_id not in priced_ids],
         quarantined=quarantined,
         total_holdings=len(holdings),
@@ -272,6 +274,7 @@ def compute_active_weights(inputs: EtfInputs, universe: UniverseWeights | None =
         missing = {
             int(r["ticker_id"]): float(r["market_cap"]) for r in grouped.to_dict("records")
             if int(r["ticker_id"]) not in universe.weights and inputs.regions.get(int(r["ticker_id"])) == bm_region
+            and int(r["ticker_id"]) not in inputs.unscreened    # never in a benchmark by design (below), not a fault
         }
         for cid, (w, bid) in universe.impute(missing).items():
             row = grouped["ticker_id"] == cid
@@ -298,13 +301,24 @@ def compute_active_weights(inputs: EtfInputs, universe: UniverseWeights | None =
         grouped["other_region"] = grouped["region"].notna() & (grouped["region"] != etf_region)
     else:
         grouped["other_region"] = False
+    # A company with no listing on an exchange the screener covers (config.Screener.SCREENER_EXCHANGES:
+    # only OTC receipts or unscreened markets - ICTS, the Philippine banks, Moscow lines, Luckin) is
+    # left out the same way, in both modes (by decision, Dec 2026): it can never be in a benchmark, so
+    # its benchmark weight is never measured; its prices come from thin OTC lines; a fund could only
+    # buy the OTC line. It keeps its weights, so the ETF's other weights don't move.
+    grouped["unscreened"] = grouped["ticker_id"].map(lambda t: int(t) in inputs.unscreened)
     return grouped
 
 
 def select_best_ideas(weights: pd.DataFrame, limit: int | None = None) -> pd.DataFrame:
     """Picks the best ideas from compute_active_weights' output, ranked by delta (row order = rank),
-    leaving out companies of another region than the ETF's (compute_active_weights' other_region)."""
-    eligible = weights[~weights["other_region"].astype(bool)] if "other_region" in weights else weights
+    leaving out companies of another region than the ETF's (compute_active_weights' other_region)
+    and those with no listing on a screened exchange (unscreened)."""
+    excluded = pd.Series(False, index=weights.index)
+    for col in ("other_region", "unscreened"):
+        if col in weights:
+            excluded |= weights[col].astype(bool)
+    eligible = weights[~excluded]
     best_ideas = eligible[eligible["delta"] > 0].sort_values("delta", ascending=False)
 
     dropped = best_ideas[best_ideas["delta"] > config.BestIdeas.HOLDING_DELTA_LIMIT_DROP_OFF]
@@ -416,6 +430,8 @@ def build_analysis_rows(
             note = 'best_idea'
         elif r.get("other_region"):
             note = 'other_region'
+        elif r.get("unscreened"):
+            note = 'unscreened'
         elif r["delta"] <= 0:
             note = 'delta<=0'
         elif r["delta"] > config.BestIdeas.HOLDING_DELTA_LIMIT_DROP_OFF:
