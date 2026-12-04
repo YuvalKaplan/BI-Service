@@ -859,6 +859,24 @@ def fetch_master_info_by_ids(ticker_ids: list[int]) -> dict[int, tuple[int | Non
         raise Exception(f"Error fetching master info by ids: {e}")
 
 
+def fetch_unscreened_companies(company_ids: list[int], exchanges: list[str]) -> set[int]:
+    """The companies (master or standalone ids) none of whose listings, valid or not, is on one of
+    `exchanges` (the screener's) - only OTC / IOB / unscreened-market lines."""
+    if not company_ids:
+        return set()
+    try:
+        with db_pool_instance.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT COALESCE(master_ticker_id, id) FROM ticker
+                    WHERE COALESCE(master_ticker_id, id) = ANY(%s)
+                    GROUP BY 1 HAVING NOT bool_or(exchange = ANY(%s))
+                """, (company_ids, exchanges))
+                return {row[0] for row in cur.fetchall()}
+    except Error as e:
+        raise Exception(f"Error fetching unscreened companies: {e}")
+
+
 def fetch_regions_by_ids(ticker_ids: list[int]) -> dict[int, str | None]:
     """Returns {ticker_id: region} ('US' | 'International', the primary listing's - company.py)."""
     if not ticker_ids:
