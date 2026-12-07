@@ -86,6 +86,11 @@ class Strategy(BaseModel):
     # 1.0 holds exactly each bucket's top list (a name below the cutoff is sold at once), 1.25 lets it
     # slip a quarter of the bucket's places first.
     keep_buffer: float = config.FundStrategy.KEEP_BUFFER
+    # A score margin on top of the rank buffer: a holding is also kept while its score is at least
+    # keep_margin x its bucket's cutoff score (the score of its target-th idea), so it isn't sold
+    # over a reshuffle of a few points among names scored alike, and is sold once its support has
+    # really fallen away. None = off. 0.90 with keep_buffer 1.0: the margin alone.
+    keep_margin: Optional[float] = config.FundStrategy.KEEP_MARGIN
     # Staggered rebalancing: the holdings are split into two halves (FundHolding.half) reviewed on
     # alternate runs. The fund runs every recalc_frequency_days / 2 and each holding is reviewed every
     # recalc_frequency_days, on its half's turn (review_half); new ideas can enter at every run.
@@ -96,6 +101,13 @@ class Strategy(BaseModel):
     def _buffer_at_least_one(cls, v: float) -> float:
         if v < 1.0:
             raise ValueError(f"keep_buffer must be at least 1.0: {v}")
+        return v
+
+    @field_validator('keep_margin')
+    @classmethod
+    def _margin_a_share(cls, v: float | None) -> float | None:
+        if v is not None and not 0 < v <= 1:
+            raise ValueError(f"keep_margin must be in (0, 1]: {v}")
         return v
 
     @model_validator(mode='after')
@@ -434,7 +446,8 @@ def _fetch_and_select_by_style(
     (market_split_percents for this region on as_of), each divided by style with a style split
     (style_split_percents), else one per style, else one; `fetched` is every scored idea, in score
     order per bucket. Each bucket's keep_ids are its ideas within the top
-    ceil(target x strategy.keep_buffer): a holding among them is kept. An emerging bucket
+    ceil(target x strategy.keep_buffer), plus with strategy.keep_margin those scoring at least
+    keep_margin x the bucket's cutoff score: a holding among them is kept. An emerging bucket
     short of ideas leaves its places to developed, a growth bucket to value.
     """
     markets = market_split_percents(strategy, as_of, country_type)
@@ -475,7 +488,14 @@ def _style_buckets(
         ))
 
     def keep(ideas: list[best_idea.BestIdeaRanked], target: int) -> set[int]:
-        return {i.ticker_id for i in ideas[:math.ceil(target * strategy.keep_buffer)]}
+        """The ids a holding is kept at: the top ceil(target x keep_buffer), and with a keep_margin
+        every idea scoring at least keep_margin x the cutoff score (the target-th idea's; the last
+        idea's when there are fewer)."""
+        kept = {i.ticker_id for i in ideas[:math.ceil(target * strategy.keep_buffer)]}
+        if strategy.keep_margin is not None and target > 0 and ideas:
+            cutoff = ideas[min(target, len(ideas)) - 1].score or 0
+            kept |= {i.ticker_id for i in ideas if (i.score or 0) >= strategy.keep_margin * cutoff}
+        return kept
 
     def ids(ideas: list[best_idea.BestIdeaRanked]) -> set[int]:
         return {i.ticker_id for i in ideas}
@@ -654,7 +674,7 @@ def generate(
         )
     else:
         # A holding is kept while it's within its bucket's keep buffer (the top
-        # ceil(target x strategy.keep_buffer) by score), else sold. Kept holdings carry today's score.
+        # ceil(target x strategy.keep_buffer) by score, or within keep_margin of its cutoff score), else sold. Kept holdings carry today's score.
         for ph in previous_holdings:
             now = fetched_by_id.get(ph.ticker_id)
             if now is None or ph.ticker_id not in keep_ids:
