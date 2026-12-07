@@ -374,11 +374,11 @@ A model portfolio is recalculated on the weekly generation day once its recalcul
 Each recalculation, in this order:
 
 1. **Sell holdings that are no longer a best idea.** A holding that is no longer among the best ideas of any of its region's managers is sold.
-2. **Sell holdings below their bucket's keep line.** A holding is kept while it is within the top *keep buffer* × its bucket's share of the holdings, by score. The keep buffer is a fund setting, 1.25 by default: a 50-holding model portfolio of 33 US and 17 International holdings keeps a US holding while it is within the top 42 US ideas, and an International one within the top 22. At 1.0 the keep line is the bucket's cut-off itself.
+2. **Sell holdings below their bucket's keep line.** A holding is kept while it is within the top *keep buffer* × its bucket's share of the holdings, by score. The keep buffer is a fund setting, 1.25 by default: a 50-holding model portfolio of 33 US and 17 International holdings keeps a US holding while it is within the top 42 US ideas, and an International one within the top 22. At 1.0 the keep line is the bucket's cut-off itself. A fund can also set a *score margin*: a holding below the keep line is still kept while its score is at least that share of the bucket's cut-off score (the score of its last place in its share). With a margin of 90%, if the last place scores 1,500 points, a holding scoring 1,350 or more is kept, however many places below the cut-off that is.
 3. **Buy.** Each bucket fills its free places, up to its share, with its highest-scoring ideas not yet held, so a sold International holding is replaced by an International idea and the split stays exact. A bucket short of eligible ideas holds fewer than its share, and the shortfall is not filled from another bucket, except that an emerging bucket's empty places go to the developed one.
 4. **Set the target weights.** Every holding is given its target weight under the fund's weighting scheme, equal or market-cap based ([§9](#weighting)).
 
-With a buffer above 1.0, a holding is not replaced merely because a higher-scoring idea has appeared. Places are freed only by sells, so a new idea scoring inside the cut-off can wait outside the model portfolio until a place frees up. With a buffer of 1.0, the model portfolio holds exactly each bucket's top list, and an idea that rises into it replaces the bucket's lowest holding at the next recalculation.
+With a buffer above 1.0, a holding is not replaced merely because a higher-scoring idea has appeared. Places are freed only by sells, so a new idea scoring inside the cut-off can wait outside the model portfolio until a place frees up. With a buffer of 1.0 and no score margin, the model portfolio holds exactly each bucket's top list, and an idea that rises into it replaces the bucket's lowest holding at the next recalculation. With a score margin, it does so once the holding's score has fallen more than the margin below the cut-off score.
 
 ### Staggered recalculation
 
@@ -388,11 +388,11 @@ Step 1 applies to both halves: a holding that is no longer a best idea is sold w
 
 ### Choosing the buffer and the schedule
 
-A wider buffer means fewer changes to the list, and fewer trades for a fund that follows it, but the holdings it keeps are the ones whose managers' consensus has weakened. A buffer of 1.0 keeps a model portfolio on its current consensus, at the cost of higher turnover. A staggered schedule limits that turnover: a holding that slips below the line gets until its own half's turn to recover, while new ideas can still enter every week. Both choices are reviewed as history accumulates.
+A wider buffer means fewer changes to the list, and fewer trades for a fund that follows it, but the holdings it keeps are the ones whose managers' consensus has weakened. A buffer of 1.0 keeps a model portfolio on its current consensus, at the cost of higher turnover. Much of that turnover comes from names whose scores are close: near a bucket's cut-off, neighbouring names are often a few dozen points apart, less than one manager moving a company from its first idea to its second (256 points), so a small reshuffle in one manager's list can swap them. A score margin keeps a holding through such reshuffles and sells it once its support has really fallen away. A wider buffer, by contrast, keeps a fixed number of extra places whether the scores below the cut-off are close or far apart. Because the margin is a share of the cut-off score, it works the same whatever the number of managers. A staggered schedule limits that turnover: a holding that slips below the line gets until its own half's turn to recover, while new ideas can still enter every week. Both choices are reviewed as history accumulates.
 
 ### When the split or a company's classification changes
 
-When the quarterly market split changes, each bucket's share changes with it. With a buffer of 1.0, a bucket now above its share sells its lowest-scored holdings beyond it (in a staggered model portfolio, as each half comes up for review), and the freed places go to the bucket below its share, so the new split is reached within one recalculation period. With a buffer above 1.0, nothing is sold just to move it: the bucket above its share makes no buys until its own sells bring it down.
+When the quarterly market split changes, each bucket's share changes with it. With a buffer of 1.0 and no score margin, a bucket now above its share sells its lowest-scored holdings beyond it (in a staggered model portfolio, as each half comes up for review), and the freed places go to the bucket below its share, so the new split is reached within one recalculation period. With a buffer above 1.0, or a score margin, holdings within the keep line are not sold just to move it: the bucket above its share makes no buys until its own sells bring it down.
 
 When a company's style or market changes, it moves to the other bucket, where it is measured against that bucket's benchmark and kept only while it is within that bucket's keep line.
 
@@ -497,6 +497,7 @@ Alerts are raised only on companies that could enter or leave a model portfolio 
 | **Rank** | A company's position in a manager's best-ideas list (1 = largest overweight). |
 | **Rebalancing** | Trading by a fund that follows a model portfolio to keep its positions close to their target weights. The model portfolio itself doesn't rebalance. |
 | **Recalculation** | A fund's periodic review of its model portfolio: its sells, buys and target weights, from the latest best ideas. |
+| **Score margin** | A fund setting: a holding below its bucket's keep line is still kept while its score is at least this share of the bucket's cut-off score (the score of its last place). |
 | **Source ETF** | The ETF with the largest active weight in a fund holding. |
 | **Target weight** | A holding's weight in the model portfolio, set at each recalculation by the fund's weighting scheme (equal or market-cap based). |
 
@@ -562,6 +563,7 @@ Alerts are raised only on companies that could enter or leave a model portfolio 
 | Market split (US / International; growth / value, US; developed / emerging, International) | Float-adjusted reference benchmark totals, recalculated quarterly – 65.0% / 35.0%; 57.5% / 42.5%; 73.5% / 26.5% (November 2026) |
 | Staggered recalculation | A fund setting: two halves reviewed on alternate weeks, each every recalculation period – the Global fund (two-week period, a half every week) |
 | Keep buffer | A fund setting: a holding is kept while in the top *buffer* × its bucket's share of holdings, by score – default 1.25; the Global fund 1.0 (exactly the top list) |
+| Score margin | A fund setting: a holding is also kept while its score is at least this share of its bucket's cut-off score – default none; the Global fund 90% |
 | Market-cap weighting: exponent / cap / floor | 0.5 (square root) / 10% / 1% |
 | ESG: risk rating / ESG score / governance | AAA–B / ≥ 50 / ≥ 50 |
 | Weekly generation | Wednesday on Tuesday's close (moved around NYSE holidays) |

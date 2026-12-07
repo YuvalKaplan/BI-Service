@@ -381,6 +381,10 @@ class FundStrategy:
     # the default for a fund whose strategy sets no keep_buffer (fund 11 sets 1.0 - the Nov 2026
     # rebalancing study, .output/rebalancing_study/).
     KEEP_BUFFER = 1.25
+    # A holding is also kept while its score is at least this share of its bucket's cutoff score (the
+    # score of the bucket's last place, its target-th idea): the default for a fund whose strategy
+    # sets no keep_margin. None = off (fund 11 sets 0.90 - the Dec 2026 follow-up of the study, stage 17).
+    KEEP_MARGIN = None
     # A staggered fund's halves take turns by run week counted from this Monday (model_fund.review_half).
     STAGGER_EPOCH = date(2024, 1, 1)
     # Market-cap weighting
