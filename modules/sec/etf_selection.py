@@ -5,7 +5,7 @@ Which provider ETFs feed best ideas: the selection rules, applied to every provi
 The rules keep out the funds whose holdings wouldn't express a manager's stock picks within a
 broad large-cap market: derivative strategies, funds named after an index, equal-weighted funds,
 non-transparent funds (whose holdings are months old), single-country funds,
-sector themes and funds mostly outside the large-cap universe our benchmarks measure. Each is a
+sector and thematic funds, very small funds and funds mostly outside the large-cap universe our benchmarks measure. Each is a
 test with a round level, not one fitted to the pool of the day. An ETF is active when it is still on
 the current SEC list, its profile still finds it an equity fund, and:
   1. its holdings have never shown a derivative contract (contracts): an option - FMP lists
@@ -76,7 +76,21 @@ the current SEC list, its profile still finds it an equity fund, and:
      config.Prospectus.WINDOW_DAYS carries the non-transparent ETF legend (modules/sec/prospectus.py).
      A non-transparent fund (ActiveShares, proxy portfolio, tracking basket: Fidelity FBCG, T. Rowe
      Price TCHP, American Century FDG) discloses its holdings quarterly, a month or two late, and
-     FMP re-dates that file with every refresh - rule 9 can't see its holdings are months old.
+     FMP re-dates that file with every refresh - rule 9 can't see its holdings are months old;
+ 14. its name names no theme (thematic - names_theme: artificial intelligence / AI, technology,
+     internet, digital, robotics, innovation, disruption, transformation, megatrends, "thematic",
+     consumer, policy, congressional trading, ...), the provider's own name left out first. A
+     diversified thematic fund (AI enablers, disrupters, megatrends) can pass every holdings test -
+     its sectors within rule 5, most of it in the benchmark - yet its overweights are its theme's,
+     not a manager's picks within the market. Sector words are left to rule 5, which the holdings
+     decide; "AI-Enhanced" / "AI-Powered" name a method (QRAFT), not a theme;
+ 15. its assets under management (provider_etf.aum, FMP's, refreshed by the monthly profile) are at
+     least config.EtfSelection.MIN_AUM_ENTRY to become active, config.EtfSelection.MIN_AUM_STAY to stay
+     (aum - aum_level; a band, as rule 8's, so a fund near the line doesn't drop in and out). One
+     level for every region, not a percentile per group: same-size funds are treated alike, and the
+     line doesn't move with the other funds. Every ETF's best ideas count alike, so a small,
+     concentrated fund's top positions (one stock at 8-15%) score as much as a large manager's.
+     Not the N-CEN's net assets: a fiscal-year average, up to a year old.
 A fund that moved to another trust is on the list twice under one ticker until its old series
 drops off (BRIF, TGLR): only the one with the latest filing can be active - the other fails
 'duplicate' (they'd download the same holdings and count twice in the funds).
@@ -109,7 +123,7 @@ from modules.ticker import company, index_funds
 
 
 EQUITY = 'equity'   # the profile's strategy for an actively managed equity fund (etf_profile.classify)
-RULES = ('sec', 'duplicate', 'equity', 'index', 'transparent', 'contracts', 'region', 'cap', 'holdings', 'parts', 'sector',
+RULES = ('sec', 'duplicate', 'equity', 'index', 'thematic', 'transparent', 'contracts', 'region', 'cap', 'aum', 'holdings', 'parts', 'sector',
          'country', 'coverage', 'equal_weight', 'fresh')
 HOLDINGS_RULES = {'fresh', 'sector', 'coverage', 'parts', 'equal_weight'}    # decided by the stored holdings: checked again on each download
 
@@ -125,6 +139,15 @@ _ELN_LEVEL = re.compile(r'(\d+(?:\.\d+)?)%\s+\d{1,2}/\d{1,2}/\d{2,4}\b')
 _INDEX_BRAND = re.compile(
     r'\bdow jones\b|\bs\s?&\s?p\b|\bstandard (?:&|and) poor|\bmsci\b|\bftse\b|\brussell\b|\bstoxx\b|\bnasdaq\b'
     r'|\bnyse\b|\bsolactive\b|\bcrsp\b|\bmorningstar\b|\bbloomberg\b|\bindxx\b|\bindex\b', re.IGNORECASE)
+# A theme in a fund's name (rule 14): technology, AI and innovation themes, consumer themes, policy
+# and politics. "AI-Enhanced" / "AI-Powered" / "AI-Driven" describe a method, not a theme. Sector
+# words are left to the sector rule (5), which the holdings decide.
+_THEME = re.compile(
+    r'\bartificial intelligence\b|\bAI\b(?![- ](?:enhanced|powered|driven))|\btechnolog|\btech\b|\binternet\b'
+    r'|\bdigital\b|\brobot|\bautomation\b|\bsemiconductor|\bcloud\b|\bcyber|\bblockchain\b|\bcrypto|\bfintech\b'
+    r'|\bmetaverse\b|\bnext ?gen\b|\bnextg\b|\bnext generation\b|\binnovat|\bdisrupt|\btransform|\bmegatrends?\b'
+    r'|\bthematic\b|\bsupercycle\b|\belectrification\b|\bconsumer\b|\bconsumption\b|\bpolicy\b|\bmonopoly\b'
+    r'|\bcongressional\b|\bdemocratic\b|\brepublicans?\b|\bgod bless america\b', re.IGNORECASE)
 # Equal weighting in a fund's name or description (rule 12): "Equal Weight", "equal-weighted",
 # "equally weighted", "equal weighting", "equal weights its holdings".
 _EQUAL_WEIGHT = re.compile(r'\bequal(?:ly)?[- ]weight(?:s|ed|ing)?\b', re.IGNORECASE)
@@ -137,6 +160,15 @@ def names_index(name: str | None, provider_name: str | None = None) -> bool:
     if provider_name and provider_name.strip():
         rest = re.sub(re.escape(provider_name.strip()), ' ', rest, flags=re.IGNORECASE)
     return bool(_INDEX_BRAND.search(rest))
+
+
+def names_theme(name: str | None, provider_name: str | None = None) -> bool:
+    """Whether a fund's name names a theme once its provider's own name is taken out (rule 14:
+    "Innovator ETFs" is a fund company)."""
+    rest = name or ''
+    if provider_name and provider_name.strip():
+        rest = re.sub(re.escape(provider_name.strip()), ' ', rest, flags=re.IGNORECASE)
+    return bool(_THEME.search(rest))
 
 
 def says_equal_weight(name: str | None, description: str | None) -> bool:
@@ -205,6 +237,11 @@ def coverage_level(etf: ProviderEtf) -> float:
     return config.EtfSelection.MIN_COVERAGE_STAY if etf.status == ACTIVE and etf.benchmark_coverage is not None else config.EtfSelection.MIN_COVERAGE_ENTRY
 
 
+def aum_level(etf: ProviderEtf) -> float:
+    """The assets an ETF needs (rule 15): the stay level when it's active, else the entry level."""
+    return config.EtfSelection.MIN_AUM_STAY if etf.status == ACTIVE else config.EtfSelection.MIN_AUM_ENTRY
+
+
 def failed_rules(etf: ProviderEtf, current_series: set[str], latest: date | None, as_of: date,
                  superseded: bool = False, measures: HoldingsMeasures | None = None,
                  provider_name: str | None = None, non_transparent: bool = False) -> list[str]:
@@ -222,6 +259,8 @@ def failed_rules(etf: ProviderEtf, current_series: set[str], latest: date | None
         failed.append('equity')
     if names_index(etf.name, provider_name):
         failed.append('index')
+    if names_theme(etf.name, provider_name):
+        failed.append('thematic')
     if non_transparent:
         failed.append('transparent')
     if etf.contracts_found is not None:
@@ -230,6 +269,8 @@ def failed_rules(etf: ProviderEtf, current_series: set[str], latest: date | None
         failed.append('region')
     if etf.cap_type not in config.EtfSelection.CAP_TYPES:
         failed.append('cap')
+    if etf.aum is None or etf.aum < aum_level(etf):
+        failed.append('aum')
     limits = holdings_range(etf.region)
     if etf.stock_holdings is None or limits is None or not limits[0] <= etf.stock_holdings <= limits[1]:
         failed.append('holdings')

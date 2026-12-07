@@ -115,6 +115,8 @@ class EtfSelection:
     MAX_TOP_COUNTRY_WEIGHT = 0.50   # an emerging-markets fund's Taiwan / China (its benchmark's 25-45%) passes, a single-country fund doesn't
     MIN_COVERAGE_ENTRY = 0.70       # stock weight in the region's blend benchmark companies to become active...
     MIN_COVERAGE_STAY = 0.65        # ... and to stay active
+    MIN_AUM_ENTRY = 25e6            # assets under management (USD, FMP's, from the monthly profile) to become active...
+    MIN_AUM_STAY = 20e6             # ... and to stay active
     MAX_HOLDINGS_AGE_DAYS = 14      # an active ETF's latest holdings are at most this old
     ELN_MIN_LEVEL = 20.0            # a percentage before a date at or above this is an equity-linked note's level, not a coupon
     MIN_WEIGHT_SPREAD = 2.0         # a fund saying it equal-weights fails under this 90th / 10th percentile company weight
