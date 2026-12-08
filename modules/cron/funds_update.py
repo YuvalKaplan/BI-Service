@@ -99,9 +99,7 @@ def compute_fund(
     A single fund's holdings and changes for as_of_date, nothing stored: (the result, its
     strategy, the best ideas it drew on) - activate_fund stores it, the pre-generation check
     previews it.
-    Returns None if the fund's run interval (strategy.run_interval_days: recalc_frequency_days, or half
-    of it for a staggered fund, whose halves are each reviewed every recalc_frequency_days) hasn't
-    elapsed since its last recalculation (the fund's holdings are left untouched). It's counted
+    Returns None if strategy.recalc_frequency_days hasn't elapsed since its last recalculation (the fund's holdings are left untouched). It's counted
     between the two dates' weeks (Monday to Monday), not their days: the generation day can
     move a day around a holiday (modules/cron/schedule.py), and a Thursday generation followed
     by the next Wednesday's is 6 days apart - a weekly fund would skip that week.
@@ -120,10 +118,10 @@ def compute_fund(
     if previous_holdings:
         last_recalc = previous_holdings[0].holding_date
         days_since_recalc = (schedule.week_start(as_of_date) - schedule.week_start(last_recalc)).days
-        if days_since_recalc < strategy.run_interval_days:
+        if days_since_recalc < strategy.recalc_frequency_days:
             log.record_status(
                 f"[funds_update] Skipping '{f.name}' — last recalculated {last_recalc}, {days_since_recalc // 7} week(s) "
-                f"ago, runs every {strategy.run_interval_days}d."
+                f"ago, runs every {strategy.recalc_frequency_days}d."
             )
             return None
 
