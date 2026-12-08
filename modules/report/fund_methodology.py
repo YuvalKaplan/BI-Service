@@ -427,7 +427,7 @@ def _write_fund_file(ctx: _Context, out_dir: str) -> str:
     selected = {h.ticker_id for h in ctx.stored_holdings}
     # Each candidate's position in its own bucket's list (region, market and style with a split),
     # in the selection's score order.
-    keep_ids = {t for b in ctx.buckets for t in b.keep_ids}
+    top_ids = {t for b in ctx.buckets for t in b.top_ids}
     counters: dict[int | None, int] = {}
     positioned = []
     for c in ctx.candidates:
@@ -446,9 +446,9 @@ def _write_fund_file(ctx: _Context, out_dir: str) -> str:
         'Source ETF (top delta)': ctx.etf_label(c.source_etf_id),
         'All contributing ETFs': ", ".join(ctx.etf_label(e) for e in c.all_provider_ids),
         'Selected': 'Y' if c.ticker_id in selected else 'N',
-        'At or above keep score': 'Y' if c.ticker_id in keep_ids else 'N',
+        'On top list': 'Y' if c.ticker_id in top_ids else 'N',
         'Why not selected': '' if c.ticker_id in selected else
-            "bucket filled by higher scores and held companies at or above the keep score",
+            "bucket filled by higher scores and held companies kept by two-week smoothing",
     } for pos, c in positioned])
 
     strategy_rows = [(k, json.dumps(v) if isinstance(v, (dict, list)) else v) for k, v in s.model_dump().items()]
@@ -460,7 +460,9 @@ def _write_fund_file(ctx: _Context, out_dir: str) -> str:
             ('Score = ', f"the points each fund ETF gives a company for its rank there (rank 1..{len(s.rank_points)}: "
                          f"{', '.join(map(str, s.rank_points))}), summed (each ETF's latest best ideas from the last {s.recalc_frequency_days} days)"),
             ('Order', 'score desc, appearances desc, max delta desc (per region / market / style bucket)'),
-            ('Keep score', f"a holding is kept while its score is at least {_keep_score_text(s, ctx.as_of_date)} of its bucket's cutoff score"),
+            ('Sell rule', "two-week smoothing: a holding is kept while it is on its bucket's top list or the average of its "
+                          "score now and at the previous recalculation reaches the bucket's cutoff score (its last place's)"),
+            ('Cutoff scores', ", ".join(f"{b.label} {b.cutoff:g}" for b in ctx.buckets if b.cutoff is not None)),
         ] + _split_rows(s, ctx.as_of_date) + [
             ('Buckets (target holdings)', ", ".join(f"{b.label} {b.target}" for b in ctx.buckets)),
             ('MC weight alpha / cap / floor', f"{config.FundStrategy.MC_WEIGHT_ALPHA} / {config.FundStrategy.MC_WEIGHT_CAP:.0%} / {config.FundStrategy.MC_WEIGHT_FLOOR:.0%}"),
@@ -472,13 +474,6 @@ def _write_fund_file(ctx: _Context, out_dir: str) -> str:
         _write_sheet(w, 'Candidates', candidates, {'Max delta': PCT})
         _write_sheet(w, 'Summary', summary)
     return path
-
-
-def _keep_score_text(s: model_fund.Strategy, as_of: date) -> str:
-    """The keep score share: '90%', or for an alternating one '90% / 80% by run week (90% on <as_of>)'."""
-    if not isinstance(s.keep_score, list) or len(s.keep_score) == 1:
-        return f"{s.keep_score_on(as_of):.0%}"
-    return f"{' / '.join(f'{v:.0%}' for v in s.keep_score)} by run week ({s.keep_score_on(as_of):.0%} on {as_of})"
 
 
 def _split_rows(s: model_fund.Strategy, as_of: date) -> list[tuple[str, str]]:
@@ -550,8 +545,9 @@ def _write_readme(ctx: _Context, out_dir: str, etf_files: list[str]) -> str:
         "5. **Fund selection** — eligible ideas are combined per company into a score: each ETF gives it points for its "
         f"rank there ({', '.join(map(str, s.rank_points))} for ranks 1..{len(s.rank_points)}), summed across the fund's ETFs. "
         "Companies are ordered by score, then the number of ETFs scoring it (appearances), then its largest delta, and each "
-        f"region / market / style bucket takes its top share of the {s.holdings} holdings. A current holding is kept while its score stays at least "
-        f"{_keep_score_text(s, ctx.as_of_date)} of its bucket's cutoff score (the last place's)"
+        f"region / market / style bucket takes its top share of the {s.holdings} holdings. A current holding is kept while it is on its bucket's top list or the "
+        "average of its score now and at the previous recalculation reaches the bucket's cutoff score (the last place's: "
+        "two-week smoothing for a weekly fund)"
         + "; sold places are filled from the same bucket. "
         f"Weights: {'market-cap based (square-root compressed, capped and floored)' if s.allocation == 'market_cap' else 'equal'}. "
         "See `fund.xlsx` — *Holdings* shows the justification per holding, *Candidates* shows who wasn't selected and why.",

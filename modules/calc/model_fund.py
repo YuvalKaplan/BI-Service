@@ -82,37 +82,6 @@ class Strategy(BaseModel):
     # buys; the company's own style / market class picks its benchmark.
     benchmark: Literal['market_split', 'self'] = config.FundStrategy.BENCHMARK
     recalc_frequency_days: int = config.FundStrategy.RECALC_FREQUENCY_DAYS
-    # The keep score: a holding is kept while its score is at least this share of its bucket's
-    # cutoff score (the score of its target-th idea - so every idea on the top list passes), else
-    # sold. One share, or two alternating by run week ([first, second]: keep_score_on).
-    keep_score: float | list[float] = config.FundStrategy.KEEP_SCORE
-
-    @field_validator('keep_score')
-    @classmethod
-    def _keep_score_shares(cls, v: float | list[float]) -> float | list[float]:
-        shares = v if isinstance(v, list) else [v]
-        if len(shares) not in (1, 2) or any(not 0 < s <= 1 for s in shares):
-            raise ValueError(f"keep_score must be one or two shares in (0, 1]: {v}")
-        return v
-
-    @model_validator(mode='after')
-    def _alternating_in_whole_weeks(self) -> 'Strategy':
-        if isinstance(self.keep_score, list) and len(self.keep_score) == 2 and self.recalc_frequency_days % 7:
-            raise ValueError(f"an alternating keep_score needs recalc_frequency_days in whole weeks: {self.recalc_frequency_days}")
-        return self
-
-    def keep_score_on(self, today: date) -> float:
-        """The keep score share in force on today's run: the fixed share, or of two alternating ones
-        the first in even run weeks and the second in odd ones, counted from
-        config.FundStrategy.KEEP_SCORE_EPOCH (a Monday) in steps of recalc_frequency_days - by the
-        calendar, so a skipped run (an outage) can't put the alternation out of step, and a
-        generation day moved around a holiday stays in its week."""
-        shares = self.keep_score if isinstance(self.keep_score, list) else [self.keep_score]
-        if len(shares) == 1:
-            return shares[0]
-        week_start = today - timedelta(days=today.weekday())
-        weeks = (week_start - config.FundStrategy.KEEP_SCORE_EPOCH).days // 7
-        return shares[(weeks // max(1, self.recalc_frequency_days // 7)) % 2]
 
     @field_validator('rank_points')
     @classmethod
@@ -409,19 +378,34 @@ class Bucket:
     """One part of a fund, filled from its own list: a region (US / International with a region
     split, else the fund's region or 'all'), with an International market split a market
     (developed / emerging), and with a style split a style. Its ideal holdings (in score order, at
-    most `target`), the ids of every idea scored for it, the ids a holding is kept at (at or above
-    its keep score), and its number of holdings."""
+    most `target`), the ids of every idea scored for it, its top list (the ids of its first
+    `target` ideas in score order - before an emerging bucket's unused places move to developed),
+    its cutoff score (the score of the top list's last idea; None for a bucket with no places or
+    ideas) and its number of holdings. A holding is kept by two-week smoothing against them
+    (`keeps`)."""
     region: str
     style: str | None
     ideal: list
     fetched_ids: set[int]
-    keep_ids: set[int]
+    top_ids: set[int]
+    cutoff: float | None
     target: int
     market: str | None = None
 
     @property
     def label(self) -> str:
         return " / ".join(p for p in (self.region, self.market, self.style) if p)
+
+    def keeps(self, ticker_id: int, score: float | None, previous_score: float | None) -> bool:
+        """Two-week smoothing: a holding is kept while it is on the bucket's top list, or while the
+        average of its score today and at the previous recalculation (its stored score; none
+        counts as 0) is at least the cutoff score. One-sided - only sells are smoothed: buys take
+        today's ideal list."""
+        if ticker_id in self.top_ids:
+            return True
+        if self.cutoff is None:
+            return False
+        return ((score or 0) + (previous_score or 0)) / 2 >= self.cutoff
 
 
 def _fetch_and_select_by_style(
@@ -437,9 +421,9 @@ def _fetch_and_select_by_style(
     Returns (buckets, fetched): one bucket per market with an International market split
     (market_split_percents for this region on as_of), each divided by style with a style split
     (style_split_percents), else one per style, else one; `fetched` is every scored idea, in score
-    order per bucket. Each bucket's keep_ids are its ideas scoring at least the keep score
-    (strategy.keep_score_on(as_of) x the bucket's cutoff score): a holding among them is kept. An emerging bucket
-    short of ideas leaves its places to developed, a growth bucket to value.
+    order per bucket. Each bucket's top list and cutoff score are measured on its own target
+    (Bucket.keeps). An emerging bucket short of ideas leaves its places to developed, a growth
+    bucket to value.
     """
     markets = market_split_percents(strategy, as_of, country_type)
     if markets is None:
@@ -466,8 +450,8 @@ def _style_buckets(
     held_ticker_ids: set[int] | None,
 ) -> tuple[list[Bucket], list]:
     """(buckets, fetched) of one region / market: `places` holdings (its target, or more when a
-    market before it is short of ideas), its keep score measured on `target`'s cutoff. One bucket per style
-    with a style split, else one."""
+    market before it is short of ideas), its top list and cutoff score measured on `target`. One bucket
+    per style with a style split, else one."""
     etf_ids = strategy.provider_etfs or []
     exchanges = strategy.exchanges or []
 
@@ -478,16 +462,13 @@ def _style_buckets(
             held_ticker_ids, market,
         ))
 
-    share = strategy.keep_score_on(as_of)
-
-    def keep(ideas: list[best_idea.BestIdeaRanked], target: int) -> set[int]:
-        """The ids a holding is kept at: every idea scoring at least the keep score, share x the
-        cutoff score (the target-th idea's; the last idea's when there are fewer). None for a
-        bucket with no places."""
+    def top(ideas: list[best_idea.BestIdeaRanked], target: int) -> tuple[set[int], float | None]:
+        """(top list, cutoff score): the first `target` ideas in score order and the last one's
+        score (the last idea's when there are fewer); (empty, None) for a bucket with no places."""
         if target <= 0 or not ideas:
-            return set()
-        cutoff = ideas[min(target, len(ideas)) - 1].score or 0
-        return {i.ticker_id for i in ideas if (i.score or 0) >= share * cutoff}
+            return set(), None
+        listed = ideas[:target]
+        return {i.ticker_id for i in listed}, float(listed[-1].score or 0)
 
     def ids(ideas: list[best_idea.BestIdeaRanked]) -> set[int]:
         return {i.ticker_id for i in ideas}
@@ -501,12 +482,12 @@ def _style_buckets(
         growth_count = min(len(fetched_growth), growth_target)
         value_room = places - growth_count
         return [
-            Bucket(country_type, 'growth', fetched_growth[:growth_count], ids(fetched_growth), keep(fetched_growth, growth_keep), growth_count, market),
-            Bucket(country_type, 'value', fetched_value[:value_room], ids(fetched_value), keep(fetched_value, target - growth_keep), value_room, market),
+            Bucket(country_type, 'growth', fetched_growth[:growth_count], ids(fetched_growth), *top(fetched_growth, growth_keep), growth_count, market),
+            Bucket(country_type, 'value', fetched_value[:value_room], ids(fetched_value), *top(fetched_value, target - growth_keep), value_room, market),
         ], fetched_growth + fetched_value
 
     fetched = scored(strategy.style.name)
-    return [Bucket(country_type, None, fetched[:places], ids(fetched), keep(fetched, target), places, market)], fetched
+    return [Bucket(country_type, None, fetched[:places], ids(fetched), *top(fetched, target), places, market)], fetched
 
 
 def _select_region_buckets(
@@ -650,7 +631,7 @@ def generate(
     held_ticker_ids = {ph.ticker_id for ph in previous_holdings}
     buckets, fetched = _select_region_buckets(strategy, all_best_ideas_df, today, held_ticker_ids)
     ideal_holdings = [i for b in buckets for i in b.ideal]
-    keep_ids = {t for b in buckets for t in b.keep_ids}
+    bucket_of = {t: b for b in buckets for t in b.fetched_ids}
     fetched_by_id = {i.ticker_id: i for i in fetched}
 
     holdings_changed: List[FundHoldingChange] = []
@@ -665,16 +646,19 @@ def generate(
             f"Carried over {len(todays_holdings)} holdings."
         )
     else:
-        # A holding is kept while its score is at least its bucket's keep score (strategy.keep_score_on
-        # x the bucket's cutoff score), else sold. Kept holdings carry today's score.
+        # Two-week smoothing (by decision, Dec 2026 - the only sell rule): a holding is kept while
+        # it is on its bucket's top list or the average of today's score and its previous
+        # recalculation's (ph.score) reaches the bucket's cutoff score (Bucket.keeps); else sold.
+        # One no longer scored is sold at once. Kept holdings carry today's score.
         for ph in previous_holdings:
             now = fetched_by_id.get(ph.ticker_id)
-            if now is None or ph.ticker_id not in keep_ids:
+            bucket = bucket_of.get(ph.ticker_id)
+            if now is None or bucket is None or not bucket.keeps(ph.ticker_id, now.score, ph.score):
                 holdings_changed.append(FundHoldingChange(
                     fund_id=fund.id, ticker_id=ph.ticker_id, change_date=today, direction="sell",
                     score=now.score if now else None, ranking=now.ranking if now else None,
                     appearances=now.appearances if now else None,
-                    reason="No longer a best idea" if now is None else "Below the keep score",
+                    reason="No longer a best idea" if now is None else "Below the cutoff score over two weeks",
                 ))
                 continue
 

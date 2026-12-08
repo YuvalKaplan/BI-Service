@@ -316,7 +316,6 @@ Each fund is defined by a strategy:
 | ESG | Optionally, ESG-qualified companies only ([§11](#11-esg-screen)) |
 | Weighting | Equal, or market-cap based ([below](#weighting)) |
 | Recalculation frequency | Every week or every two weeks. Every recalculation sets the holdings' target weights |
-| Keep score | A holding is kept while its score is at least this percentage of its bucket's cut-off score: fixed (90% by default) or alternating weekly between two percentages ([§10](#10-maintaining-the-model-portfolio)) |
 | Restrictions | Optionally specific ETFs only, or specific exchanges |
 
 Every fund draws on **all active ETFs** unless restricted.
@@ -372,57 +371,55 @@ This section describes the **model portfolio**: the list of holdings and their t
 
 A model portfolio is recalculated on the weekly generation day once its recalculation period – one or two weeks – has passed.
 
-### Keeping a holding: the keep score
+### Keeping a holding: two-week smoothing
 
-Each bucket's *top list* is its share of the holdings, by score; the score of the list's last company is the bucket's *cut-off score*. A holding is kept while its score is at least the fund's keep score percentage × the bucket's cut-off score – the bucket's *keep score*. Every company on the top list scores at least the cut-off score, so it passes. Below the top list, a holding stays however many places down it is, as long as its score holds up.
+Each bucket's *top list* is its share of the holdings, by score; the score of the list's last company is the bucket's *cut-off score*. A holding on the top list is kept. A holding below it is judged on the **average of its score at this recalculation and at the previous one** – this week's and last week's for a fund recalculated weekly. It is kept while that average is at least the cut-off score, and sold once the average falls below it.
 
-The keep score percentage is a fund setting, 90% by default. It is either:
-
-- **Fixed:** the same percentage at every recalculation; or
-- **Alternating:** two percentages used in turn, one in even weeks and the other in odd weeks – for example 90% one week and 80% the next. A fund with an alternating keep score is recalculated every week.
+The smoothing applies only to sells. Buys take the current list, so a new idea enters as soon as it reaches the top list. The same rule applies to every fund.
 
 ### The recalculation
 
 Each recalculation, in this order:
 
-1. **Sell holdings that are no longer a best idea.** A holding that is no longer among the best ideas of any of its region's managers is sold.
-2. **Sell holdings below their bucket's keep score.**
+1. **Sell holdings that are no longer a best idea.** A holding that is no longer among the best ideas of any of its region's managers is sold at once, whatever its earlier score.
+2. **Sell holdings that fail the two-week average:** below the top list, with the average of this recalculation's and the previous one's score below the bucket's cut-off score.
 3. **Buy.** Each bucket fills its free places, up to its share, with its highest-scoring ideas not yet held, so a sold International holding is replaced by an International idea and the split stays exact. A bucket short of eligible ideas holds fewer than its share, and the shortfall is not filled from another bucket, except that an emerging bucket's empty places go to the developed one.
 4. **Set the target weights.** Every holding is given its target weight under the fund's weighting scheme, equal or market-cap based ([§9](#weighting)).
 
-A holding is not replaced merely because a higher-scoring idea has appeared: places are freed only by sells. An idea that rises into the top list replaces the bucket's lowest holding once that holding's score has fallen below the keep score.
+A holding is not replaced merely because a higher-scoring idea has appeared: places are freed only by sells. An idea that rises into the top list replaces the bucket's lowest holding once that holding fails the two-week average.
 
 ### Example
 
-Suppose a bucket has 15 places, its 15th-ranked company scores 2,000 points and the fund's keep score percentage is 90%, so the keep score is 90% × 2,000 = 1,800 points. Five of the bucket's holdings in a week when the scores below the cut-off are close together:
+Suppose a bucket of a weekly fund has 15 places and its 15th-ranked company scores 2,000 points this week, so the cut-off score is 2,000. Six of the bucket's holdings:
 
-| Holding | Rank | Score | Decision |
-|---|---|---|---|
-| A | 12th | 2,110 | **Kept.** It is on the top list, so it scores above the cut-off score and the keep score. |
-| B | 16th | 1,870 | **Kept.** It is 70 points above the keep score. |
-| C | 19th | 1,830 | **Kept.** It is four places down, but 30 points above the keep score: its support has barely changed. |
-| D | 21st | 1,700 | **Sold.** It is 100 points below the keep score. Its place goes to the bucket's highest-scoring idea not held. |
-| E | 23rd | 1,650 | **Sold.** It is 150 points below the keep score. |
+| Holding | Rank | Score last week | Score this week | Two-week average | Decision |
+|---|---|---|---|---|---|
+| A | 12th | 2,050 | 2,110 | – | **Kept.** It is on the top list. |
+| B | 19th | 2,300 | 1,800 | 2,050 | **Kept.** One weak week, carried by a strong one before it. |
+| C | 17th | 2,150 | 1,900 | 2,025 | **Kept.** Just above the cut-off over the two weeks. |
+| D | 16th | 1,700 | 1,950 | 1,825 | **Sold.** Below the cut-off for a second week: its place goes to the bucket's highest-scoring idea not held. |
+| E | 20th | 1,900 | 1,800 | 1,850 | **Sold.** The same score as B this week, but below the cut-off in both weeks. |
+| F | – | 2,400 | – | – | **Sold at once.** No manager in its region has it among its best ideas any more. |
 
-With an alternating keep score of 90% / 80%, the next week's percentage is 80%: at the same scores the keep score would be 80% × 2,000 = 1,600 points, and D and E would also be kept that week.
+If B's score stays at 1,800 next week, its average falls to 1,800 and it is sold then.
 
-### Choosing the keep score
+### Why two-week smoothing
 
-Much of a model portfolio's turnover comes from names whose scores are close: near a bucket's cut-off, neighbouring names are often a few dozen points apart, less than one manager moving a company from its first idea to its second (256 points), so a small reshuffle in one manager's list can swap them. The keep score keeps a holding through such reshuffles and sells it once its support has really fallen away. A lower percentage keeps holdings longer – fewer changes to the list, and fewer trades for a fund that follows it – but the holdings it keeps are ones whose managers' consensus has weakened.
+Much of a model portfolio's turnover comes from names whose scores are close: near a bucket's cut-off, neighbouring names are often a few dozen points apart, less than one manager moving a company from its first idea to its second (256 points), so a small reshuffle in one manager's list can push a holding below the cut-off for a week and back again. Judging a holding on two recalculations rather than one carries it through such a single-week dip, including a sharp one, while one whose support has really fallen fails the average within a week or two. Because it measures against the cut-off score itself, it needs no setting and works the same whatever the number of managers.
 
-Because the keep score is a share of the cut-off score, it works the same whatever the number of managers.
+The average compares the previous recalculation's score with the current cut-off score, and the cut-off moves from one recalculation to the next. Each score could instead be measured against its own recalculation's cut-off. In practice the difference is marginal: the cut-off comes from the same managers' lists, which change only a little from one week to the next, so it drifts little.
 
-An alternating keep score sits between its two percentages. A holding that falls between them is sold only in a week using the higher percentage, so it may get a week to recover; one that falls below the lower percentage is sold at once.
+The smoothing is one-sided on purpose. Averaging the buys as well would delay every new idea by a week; smoothing only the sells keeps the model portfolio as quick to take up a new consensus as it is slow to drop an established one on a single week's evidence.
 
 ### When the split or a company's classification changes
 
-When the quarterly market split changes, each bucket's share, and with it its cut-off score, changes. A bucket now above its share sells its holdings below the new keep score and makes no buys until it is back to its share; the freed places go to the bucket below its share. The new split is therefore reached as holdings fall below the keep score – at once when the scores around the new cut-off are spread out, later when they are close.
+When the quarterly market split changes, each bucket's share, and with it its top list and cut-off score, changes. A bucket now above its share sells its holdings that fail the two-week average against the new cut-off score and makes no buys until it is back to its share; the freed places go to the bucket below its share. The new split is therefore reached through sells, never forced, usually within a few weeks.
 
-When a company's style or market changes, it moves to the other bucket, where it is measured against that bucket's benchmark and kept only while its score is at least that bucket's keep score.
+When a company's style or market changes, it moves to the other bucket, where it is measured against that bucket's benchmark and kept only while it is on that bucket's top list or passes the two-week average against its cut-off score.
 
 ### Other rules
 
-- **A large-cap holding that falls below the large-cap line** is not sold for that reason alone. It stays while its score is at least its bucket's keep score, but a company below the line can never be a new buy.
+- **A large-cap holding that falls below the large-cap line** is not sold for that reason alone. It stays while it is on its bucket's top list or passes the two-week average, but a company below the line can never be a new buy.
 - **Corporate changes** don't change the list. Holdings are tracked by company, so a change in a company's primary listing, for example after a re-listing, doesn't cause a sale and re-purchase.
 - **No ideas at all**, for example during a data outage: the model portfolio keeps its holdings unchanged rather than selling them.
 
@@ -514,7 +511,6 @@ Alerts are raised only on companies that could enter or leave a model portfolio 
 | **Consensus score** | The sum of the rank points a company earns from every manager ranking it. |
 | **Developed / emerging market** | An International company's market in FTSE's classification, the index family behind the international index funds (Korea developed). |
 | **Float factor** | The investable share of a company's equity, from the index funds' holdings or free float. |
-| **Keep score** | The score a holding must keep to stay: a fund-set percentage (fixed, or alternating weekly between two) of its bucket's cut-off score, the score of the bucket's last place. |
 | **Market split** | A fund's division of its holdings by the float-adjusted weights of the reference benchmarks (US / International; growth / value within the US; developed / emerging within International), recalculated quarterly. |
 | **Primary listing** | The listing that represents a company: its home-market ordinary shares. |
 | **Rank** | A company's position in a manager's best-ideas list (1 = largest overweight). |
@@ -522,6 +518,7 @@ Alerts are raised only on companies that could enter or leave a model portfolio 
 | **Recalculation** | A fund's periodic review of its model portfolio: its sells, buys and target weights, from the latest best ideas. |
 | **Source ETF** | The ETF with the largest active weight in a fund holding. |
 | **Target weight** | A holding's weight in the model portfolio, set at each recalculation by the fund's weighting scheme (equal or market-cap based). |
+| **Two-week smoothing** | The rule for keeping a holding below its bucket's top list: kept while the average of its score at this recalculation and the previous one is at least the bucket's cut-off score, the score of the bucket's last place; sells only. |
 
 ---
 
@@ -585,7 +582,7 @@ Alerts are raised only on companies that could enter or leave a model portfolio 
 |-----------|-------|
 | Rank points, ranks 1–10 | 512, 256, 128, 64, 32, 16, 8, 4, 2, 1 |
 | Market split (US / International; growth / value, US; developed / emerging, International) | Float-adjusted reference benchmark totals, recalculated quarterly – 65.0% / 35.0%; 57.5% / 42.5%; 73.5% / 26.5% (November 2026) |
-| Keep score | A fund setting: a holding is kept while its score is at least this percentage of its bucket's cut-off score – fixed or alternating weekly between two; default 90% fixed; the Global fund 90% / 80% alternating |
+| Sell rule | Two-week smoothing for every fund: a holding below its bucket's top list is kept while the average of its score at this and the previous recalculation is at least the cut-off score; no setting |
 | Market-cap weighting: exponent / cap / floor | 0.5 (square root) / 10% / 1% |
 | ESG: risk rating / ESG score / governance | AAA–B / ≥ 50 / ≥ 50 |
 | Weekly generation | Wednesday on Tuesday's close (moved around NYSE holidays) |
