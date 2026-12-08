@@ -46,7 +46,7 @@ Active ETFs are used rather than mutual funds because they publish their holding
 | **Developed / emerging** | International holdings by number: each market's float-adjusted weight in the International developed and emerging benchmarks, recalculated quarterly – 73.5% developed / 26.5% emerging as of November 2026, so 13 and 4 of the 17 |
 | **Holdings** | 50 |
 | **Weighting** | Equal (2% each) |
-| **Recalculation** | Weekly: every holding reviewed each week against its part's current cut-off score; kept while its score is at least the keep score – 90% of the cut-off score one week, 80% the next |
+| **Recalculation** | Weekly: every holding reviewed each week against its part's current cut-off score; one below its part's top list is kept while the average of its score this week and last week is at least the cut-off score (two-week smoothing) |
 
 **Weekly timing.** Every Wednesday, the benchmarks, the best ideas and the fund are recalculated on **Tuesday's closing data**. All of these use the same close, and a market closed that day (a local holiday) uses its last close. When Tuesday is an NYSE holiday, the weekly run moves a day later (Thursday, on Wednesday's close), or else a day earlier, staying in the same week. Runs are counted in calendar weeks, so a moved run never makes the fund miss a week.
 
@@ -343,56 +343,59 @@ Every holding has the same **target weight**: 1/50, or 2%. The weights are set a
 
 This section describes the **model portfolio**: the list of holdings and their target weights that the method produces each week. Its buys and sells are changes to that list, not trades. A fund that follows the model trades to match it, and keeps its positions close to their target weights as prices move, by the rebalancing rules at the end of this section.
 
-### Keeping a holding: the keep score
+### Keeping a holding: two-week smoothing
 
-Each part's *top list* is its target number of companies by score: if the US value part has 15 places, its top list is the 15 highest-scoring US value companies. The score of the list's last company is the part's *cut-off score*. A holding is kept while its score is at least the part's *keep score*, a share of the cut-off score. Every company on the top list scores at least the cut-off score, so it passes. Below the top list, a holding stays however many places down it is, as long as its score holds up.
+Each part's *top list* is its target number of companies by score: if the US value part has 15 places, its top list is the 15 highest-scoring US value companies. The score of the list's last company is the part's *cut-off score*. A holding on the top list is kept.
 
-The share alternates week by week: **90%** of the cut-off score one week and **80%** the next.
+A holding below the top list is judged on the **average of its score this week and last week**. It is kept while that average is at least the part's cut-off score, and sold once the average falls below it. One that is no longer among any manager's best ideas is sold at once.
 
-A holding below its part's keep score is sold. One that is no longer among any manager's best ideas is sold at once.
+Only sells are smoothed. Buys take this week's list, so a new idea enters as soon as it reaches its part's top list.
 
 ### The weekly recalculation
 
 The model portfolio is recalculated every week, reviewing every holding. Each week, in this order:
 
 1. **Sell holdings that are no longer a best idea.** A holding that is no longer among the best ideas of any of its region's managers is sold.
-2. **Sell holdings below their part's keep score.**
+2. **Sell holdings that fail the two-week average:** below their part's top list, with the average of this week's and last week's score below the part's cut-off score.
 3. **Buy.** Each part fills its free places up to its target with its highest-scoring ideas not yet held. A sold US value holding is therefore replaced by a US value idea, and a sold emerging-market holding by an emerging-market idea. A holding kept below the top list still takes a place, so its part buys one company fewer that week. A part short of eligible ideas holds fewer than its target, and the shortfall is not filled from another part, except that an emerging part's empty places go to the developed part.
 4. **Set the target weights.** Every holding is given the same target weight, 1/50 or 2%.
 
-A holding is not replaced merely because a higher-scoring idea has appeared: places are freed only by sells. An idea that rises into the top list replaces the part's lowest holding once that holding's score has fallen below the keep score.
+A holding is not replaced merely because a higher-scoring idea has appeared: places are freed only by sells. An idea that rises into the top list replaces the part's lowest holding once that holding fails the two-week average.
 
 ### Example
 
-Suppose the 15th-ranked US value company scores 2,000 points. In a 90% week the keep score is 90% × 2,000 = 1,800 points. Five US value holdings in a week when the scores below the cut-off are close together:
+Suppose the 15th-ranked US value company scores 2,000 points this week, so the part's cut-off score is 2,000. Six US value holdings:
 
-| Holding | Rank | Score | Decision |
-|---|---|---|---|
-| A | 12th | 2,110 | **Kept.** It is on the top list, so it scores above the cut-off score and the keep score. |
-| B | 16th | 1,870 | **Kept.** It is 70 points above the keep score. |
-| C | 19th | 1,830 | **Kept.** It is four places down, but 30 points above the keep score: its support has barely changed. |
-| D | 21st | 1,700 | **Sold.** It is 100 points below the keep score. Its place goes to the highest-scoring US value idea not held. |
-| E | 23rd | 1,650 | **Sold.** It is 150 points below the keep score. Its place goes to the next US value idea. |
+| Holding | Rank | Score last week | Score this week | Two-week average | Decision |
+|---|---|---|---|---|---|
+| A | 12th | 2,050 | 2,110 | – | **Kept.** It is on the top list. |
+| B | 19th | 2,300 | 1,800 | 2,050 | **Kept.** One weak week, carried by a strong one before it. |
+| C | 17th | 2,150 | 1,900 | 2,025 | **Kept.** Just above the cut-off over the two weeks. |
+| D | 16th | 1,700 | 1,950 | 1,825 | **Sold.** Below the cut-off for a second week. Its place goes to the highest-scoring US value idea not held. |
+| E | 20th | 1,900 | 1,800 | 1,850 | **Sold.** The same score as B this week, but below the cut-off in both weeks. Its place goes to the next US value idea. |
+| F | – | 2,400 | – | – | **Sold at once.** No manager in its region has it among its best ideas any more. |
 
-In an 80% week the keep score at the same scores would be 80% × 2,000 = 1,600 points, and D and E would also be kept that week.
+If B's score stays at 1,800 next week, its average falls to 1,800 and it is sold then.
 
 ### Why the model portfolio works this way
 
 The model portfolio is built to follow the managers' current consensus, so a holding whose support has faded is sold rather than held on to.
 
-The keep score deals with one source of turnover: names whose scores are close. Near a part's cut-off, neighbouring names are often a few dozen points apart, less than one manager moving a company from its first idea to its second (256 points). Keeping only the top list, a small reshuffle in one manager's list would swap a holding for a name scored almost the same, and often swap it back later. The keep score keeps a holding through such reshuffles and sells it once its support has really fallen away. Because it is a share of the cut-off score, it works the same whatever the number of managers.
+Two-week smoothing deals with one source of turnover: names whose scores are close. Near a part's cut-off, neighbouring names are often a few dozen points apart, less than one manager moving a company from its first idea to its second (256 points). Judging a holding on one week alone, a small reshuffle in one manager's list would push it below the cut-off for a week and swap it for a name scored almost the same, often to swap it back later. Judged on two weeks, a holding is carried through a single-week dip, even a sharp one, while one whose support has really fallen fails the average within a week or two. The rule measures against the cut-off score itself, so it needs no setting and works the same whatever the number of managers.
 
-Alternating 90% and 80% keeps the turnover between that of either percentage alone. A holding whose score falls between 80% and 90% of the cut-off score gets at most one more week to recover: it is sold in the next 90% week unless its score is back. One that falls below 80% is sold at once.
+The average compares last week's score with this week's cut-off score, and the cut-off moves from week to week. Each week's score could instead be measured against its own week's cut-off. In practice the difference is marginal: the cut-off comes from the same managers' lists, which change only a little from one week to the next, so it drifts little.
+
+The smoothing is one-sided on purpose. Averaging the buys as well would delay every new idea by a week: the model portfolio takes up a new consensus at once, but drops an established holding only on two weeks' evidence.
 
 ### When the split or a company's classification changes
 
-When the quarterly market split changes, each part's target changes with it, and so do its cut-off score and keep score. A part now above its target sells its holdings below the new keep score and buys nothing until it is back at its target; holdings at or above the keep score stay until their scores fall. The freed places go to the part below its target. The new split is therefore reached through sells, never forced: usually within a few weeks, at once when the scores around the new cut-off are spread out, later when they are close.
+When the quarterly market split changes, each part's target changes with it, and so do its top list and cut-off score. A part now above its target sells its holdings that fail the two-week average against the new cut-off score and buys nothing until it is back at its target; holdings that pass stay until they fail. The freed places go to the part below its target. The new split is therefore reached through sells, never forced, usually within a few weeks.
 
-When a US company's style changes, it moves to the other style's part. It is then measured against that style's benchmark and kept only while its score is at least that part's keep score. An international company that the index provider moves between developed and emerging markets is treated the same way.
+When a US company's style changes, it moves to the other style's part. It is then measured against that style's benchmark and kept only while it is on that part's top list or passes the two-week average against its cut-off score. An international company that the index provider moves between developed and emerging markets is treated the same way.
 
 ### Other rules
 
-- **A holding that falls below its region's large-cap line** is not sold for that reason alone. It stays while its score is at least its part's keep score, but a company below the line can never be a new buy.
+- **A holding that falls below its region's large-cap line** is not sold for that reason alone. It stays while it is on its part's top list or passes the two-week average, but a company below the line can never be a new buy.
 - **Corporate changes** don't change the list. Holdings are tracked by company, so a change in a company's primary listing, for example after a re-listing, doesn't cause a sale and re-purchase.
 - **No ideas at all**, for example during a data outage: the model portfolio keeps its holdings unchanged rather than selling them.
 
@@ -451,7 +454,7 @@ Alerts are raised only on companies that could enter or leave a model portfolio 
 
 **Limitations**
 
-- **Turnover is high.** Every holding whose score falls below its part's keep score is sold, and many return later, so a large share of the holdings changes each year, and the trading cost that comes with it ([§10](#10-maintaining-the-model-portfolio)). Each part fills only its own free positions, so the split stays exact; a part can only fall below its target when it runs short of eligible ideas.
+- **Turnover is high.** Every holding that fails the two-week average is sold, and many return later, so a large share of the holdings changes each year, and the trading cost that comes with it ([§10](#10-maintaining-the-model-portfolio)). Each part fills only its own free positions, so the split stays exact; a part can only fall below its target when it runs short of eligible ideas.
 - **Holdings lag.** Active ETFs publish their holdings daily and the data vendor carries most of them daily, but a day or two behind the fund's own file, and the recalculation runs before that day's file arrives: the positions used are typically one to two trading days old, and up to two weeks old for the funds the vendor refreshes less often.
 - **New funds join late.** A fund appears on the active list only after its trust's first N-CEN filing after launch (up to a year), and the list is refreshed monthly.
 - **Active ETFs only.** Mutual funds and separately managed accounts, which hold most active assets, are not covered; the manager population is younger and skewed toward sponsors that have launched ETFs, and international managers are fewer than US ones.
@@ -474,7 +477,6 @@ Alerts are raised only on companies that could enter or leave a model portfolio 
 | **Consensus score** | The sum of the rank points a company earns from every manager ranking it. |
 | **Developed / emerging market** | An international company's market in FTSE's classification, the index family behind the international index funds (Korea developed). |
 | **Float factor** | The investable share of a company's equity, from the index funds' holdings or free float. |
-| **Keep score** | The score a holding must keep to stay in the model portfolio once it is below its part's top list: a share of the part's cut-off score (the score of its last place) – 90% one week, 80% the next. |
 | **Market split** | The fund's division of its holdings between the US and international, of the US holdings between growth and value, and of the international holdings between developed and emerging markets, by the reference benchmarks' float-adjusted values, recalculated quarterly. |
 | **Part** | US growth, US value, international developed or international emerging: a share of the fund's holdings, filled from its own ordered list of ideas. A global manager's US and international holdings are also measured as two parts, one per region. |
 | **Primary listing** | The listing that represents a company: its home-market ordinary shares. |
@@ -484,6 +486,7 @@ Alerts are raised only on companies that could enter or leave a model portfolio 
 | **Region** | US or international: the index providers' country assignment, else the head-office country, else the country of incorporation, else the listing exchange. |
 | **Source ETF** | The ETF with the largest active weight in a fund holding. |
 | **Target weight** | A holding's weight in the model portfolio, set at each recalculation: 2% for every holding. |
+| **Two-week smoothing** | The rule for keeping a holding below its part's top list: kept while the average of its score this week and last week is at least the part's cut-off score (the score of its last place), sold once it falls below; only sells are smoothed. |
 
 ---
 
@@ -551,7 +554,7 @@ Alerts are raised only on companies that could enter or leave a model portfolio 
 | Rank points, ranks 1–10 | 512, 256, 128, 64, 32, 16, 8, 4, 2, 1 |
 | Target weight | Equal (2%) |
 | Recalculation | Weekly; each manager's latest best ideas within the last 7 days |
-| Keep score | Alternating weekly: 90% / 80% of each part's cut-off score (its last place's score) – a holding outside its part's top list is kept while its score is at least that week's keep score |
+| Sell rule | Two-week smoothing: a holding outside its part's top list is kept while the average of its score this week and last week is at least the part's cut-off score (its last place's score); sells only |
 | Weekly run | Wednesday on Tuesday's close (moved around NYSE holidays) |
 
 ### Rebalancing

@@ -399,15 +399,6 @@ class FundStrategy:
     # Which best ideas the fund draws on (best_idea.benchmark_mode): 'market_split' | 'self'
     BENCHMARK = 'market_split'
     RECALC_FREQUENCY_DAYS = 7
-    # A holding is kept while its score is at least this share of its bucket's cutoff score (the
-    # score of the bucket's last place, its target-th idea): the default for a fund whose strategy
-    # sets no keep_score. A fund can set one share, or two that alternate by run week (fund 11:
-    # [0.90, 0.80], by decision Dec 2026 - it replaced the rank buffer, the score margin and the
-    # staggered halves).
-    KEEP_SCORE = 0.90
-    # An alternating keep score uses its first share in the even run weeks counted from this Monday,
-    # its second in the odd ones (model_fund.Strategy.keep_score_on).
-    KEEP_SCORE_EPOCH = date(2024, 1, 1)
     # Market-cap weighting
     MC_WEIGHT_ALPHA = 0.5       # power-law exponent: 1.0 = pure market-cap, 0.0 = equal-weight
     MC_WEIGHT_CAP = 0.10        # maximum weight per holding
