@@ -341,7 +341,14 @@ Every holding has the same **target weight**: 1/50, or 2%. The weights are set a
 
 This section describes the **model portfolio**: the list of holdings and their target weights that the method produces each week. Its buys and sells are changes to that list, not trades. A fund that follows the model trades to match it, and keeps its positions close to their target weights as prices move, by the rebalancing rules at the end of this section.
 
-The model portfolio is recalculated every week. Each week, half of its holdings are reviewed against their parts' current top lists. Those that have dropped out, and whose scores have fallen more than 10% below their part's cut-off score, are sold, the free places are filled with the best ideas not yet held, and every holding is given the same target weight. Because the halves take turns, each holding is reviewed every two weeks.
+### Keeping a holding: rank and score
+
+Each part's *top list* is its target number of companies by score: if the US value part has 15 places, its top list is the 15 highest-scoring US value companies. The score of the list's last company is the part's *cut-off score*. A holding stays if it passes either of two tests, and neither takes precedence:
+
+1. **Rank:** it is within its part's top list – a keep buffer of 1.0, the cut-off itself.
+2. **Score:** its score is at least 90% of its part's cut-off score – the *keep score*, set by the fund's score margin of 90%.
+
+A holding that fails both is sold when its half is reviewed (below). One that is no longer among any manager's best ideas is sold at once.
 
 ### The two halves
 
@@ -349,22 +356,34 @@ When the model portfolio starts, each part's holdings are divided between two ha
 
 ### The weekly recalculation
 
-Each week, in this order:
+The model portfolio is recalculated every week, reviewing one half each time, so each holding is reviewed every two weeks. Each week, in this order:
 
 1. **Sell holdings that are no longer a best idea.** A holding that is no longer among the best ideas of any of its region's managers is sold, whichever half it is in.
-2. **Sell holdings of the half under review that have dropped out of their part's top list and fallen beyond the score margin.** Each part's top list is its target number of companies by score: at the November 2026 targets, the top 19 US growth, 14 US value, 13 international developed and 4 international emerging companies. The score of the list's last company is the part's *cut-off score*. A holding outside the top list is still kept while its score is at least 90% of the cut-off score (the *score margin*). A holding of the other half that has dropped out is kept until its own half's week.
-3. **Buy.** Each part fills its free places up to its target with its highest-scoring ideas not yet held. A sold US value holding is therefore replaced by a US value idea, and a sold emerging-market holding by an emerging-market idea. A holding kept under step 2 – within the score margin, or of the other half – still takes a place, so its part buys one company fewer that week. A part short of eligible ideas holds fewer than its target, and the shortfall is not filled from another part, except that an emerging part's empty places go to the developed part.
+2. **Sell holdings of the half under review that fail both tests:** outside their part's top list and below its keep score. A holding of the other half that fails them is kept until its own half's week.
+3. **Buy.** Each part fills its free places up to its target with its highest-scoring ideas not yet held. A sold US value holding is therefore replaced by a US value idea, and a sold emerging-market holding by an emerging-market idea. A holding kept under step 2 – on its score, or of the other half – still takes a place, so its part buys one company fewer that week. A part short of eligible ideas holds fewer than its target, and the shortfall is not filled from another part, except that an emerging part's empty places go to the developed part.
 4. **Set the target weights.** Every holding is given the same target weight, 1/50 or 2%.
 
-For example, suppose a US value holding in the first half falls to 16th on the US value list in a week when the second half is under review. It stays in the model portfolio that week, and the 14th-ranked US value idea, which would otherwise have taken its place, is not bought yet. The next week the first half is reviewed. Suppose the 14th US value idea then scores 1,500 points. If the holding scores 1,400, it is within the score margin (90% of 1,500 is 1,350) and is kept, though outside the top 14. If it scores 1,200, it is sold and the highest-scoring US value idea not held is bought.
+### Example
+
+Suppose the 15th-ranked US value company scores 2,000 points, so the keep score is 90% × 2,000 = 1,800 points. Take five US value holdings in a week when the scores below the cut-off are close together. A is within the top 15; the other four are outside it and fail the rank test, so the score test decides for them:
+
+| Holding | Half | Rank | Score | Decision |
+|---|---|---|---|---|
+| A | Under review | 12th | 2,110 | **Kept.** It is within the top 15, so it passes the rank test; its score is not checked. |
+| B | Under review | 16th | 1,870 | **Kept.** It is 70 points above the keep score. |
+| C | Under review | 19th | 1,830 | **Kept.** It is four places down, but 30 points above the keep score: its support has barely changed. |
+| D | Under review | 21st | 1,700 | **Sold.** It is 100 points below the keep score, and its half is under review. Its place goes to the highest-scoring US value idea not held. |
+| E | Not under review | 23rd | 1,650 | **Kept this week**, though 150 points below the keep score, because its half is reviewed next week. The idea that would take its place is not bought yet. Next week E is sold unless its score is back within 90% of that week's cut-off score. |
 
 ### Why the model portfolio works this way
 
-The keep line is each part's cut-off, a keep buffer of 1.0, with a score margin of 90%. A wider buffer would keep a fixed number of extra places below the cut-off. That would mean fewer changes to the list, and fewer trades for a fund that follows it, but the holdings it keeps are the ones whose managers' consensus has weakened, however far their scores have fallen. The model portfolio is built to follow the current consensus.
+The rank test holds exactly each part's top list (a keep buffer of 1.0), and the score test widens it only where scores are close (a score margin of 90%). The model portfolio is built to follow the managers' current consensus, so a holding whose support has faded is sold rather than held on to.
 
-The score margin deals with a different source of turnover: names whose scores are close. Near a part's cut-off, neighbouring names are often a few dozen points apart, less than one manager moving a company from its first idea to its second (256 points). Without a margin, a small reshuffle in one manager's list would swap a holding for a name scored almost the same, and often swap it back later. The margin keeps a holding through such reshuffles and sells it once its support has really fallen away. Because it is a share of the cut-off score, it works the same whatever the number of managers.
+The score margin deals with one source of turnover: names whose scores are close. Near a part's cut-off, neighbouring names are often a few dozen points apart, less than one manager moving a company from its first idea to its second (256 points). Without a margin, a small reshuffle in one manager's list would swap a holding for a name scored almost the same, and often swap it back later. The margin keeps a holding through such reshuffles and sells it once its support has really fallen away. Because it is a share of the cut-off score, it works the same whatever the number of managers.
 
-The two halves limit the turnover this brings. A holding that drops out of its top list gets until its own half's week to recover, while new ideas can still enter every week, and the changes are spread over every week. Both choices are reviewed as the model portfolio's history accumulates.
+A wider keep buffer – a fixed number of extra places below the cut-off – would also mean fewer changes, but it looks at places, not support. In the example, a buffer keeping the top 18 would sell C, whose support has not changed. And in a week when the scores below the cut-off are spread out, it would keep a holding that has slipped only to 16th but scores 1,550 – 250 below the keep score, because several managers have lowered or dropped it – which the score margin sells.
+
+The two halves limit turnover further. A holding that drops below the keep line gets until its own half's week to recover, as E does, while new ideas can still enter every week, and the changes are spread over every week.
 
 ### When the split or a company's classification changes
 

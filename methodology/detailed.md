@@ -369,12 +369,21 @@ This section describes the **model portfolio**: the list of holdings and their t
 
 A model portfolio is recalculated on the weekly generation day once its recalculation period – one or two weeks – has passed. A staggered model portfolio is recalculated every week and reviews half of its holdings each time ([below](#staggered-recalculation)).
 
+### Keeping a holding: rank and score
+
+Each bucket's *top list* is its share of the holdings, by score; the score of the list's last company is the bucket's *cut-off score*. A holding stays if it passes either of two tests, and neither takes precedence:
+
+1. **Rank:** it is within its bucket's *keep line* – the top *keep buffer* × the bucket's share of the holdings, by score. The keep buffer is a fund setting, 1.25 by default: a 50-holding model portfolio of 33 US and 17 International holdings keeps a US holding while it is within the top 42 US ideas, and an International one within the top 22. At 1.0 the keep line is the cut-off itself.
+2. **Score:** its score is at least the fund's *score margin* × the bucket's cut-off score – the *keep score*. The score margin is a fund setting, none by default; with a margin of 90% and a cut-off score of 2,000 points, the keep score is 1,800, however many places below the keep line the holding is ([example](#example)). Without a margin, only the rank test applies.
+
+A holding that fails both is sold at the recalculation (step 2 below; in a staggered model portfolio, at its half's review). One that is no longer among any manager's best ideas is sold at once (step 1).
+
 ### The recalculation
 
 Each recalculation, in this order:
 
 1. **Sell holdings that are no longer a best idea.** A holding that is no longer among the best ideas of any of its region's managers is sold.
-2. **Sell holdings below their bucket's keep line.** A holding is kept while it is within the top *keep buffer* × its bucket's share of the holdings, by score. The keep buffer is a fund setting, 1.25 by default: a 50-holding model portfolio of 33 US and 17 International holdings keeps a US holding while it is within the top 42 US ideas, and an International one within the top 22. At 1.0 the keep line is the bucket's cut-off itself. A fund can also set a *score margin*: a holding below the keep line is still kept while its score is at least that share of the bucket's cut-off score (the score of its last place in its share). With a margin of 90%, if the last place scores 1,500 points, a holding scoring 1,350 or more is kept, however many places below the cut-off that is.
+2. **Sell holdings that fail both tests:** below their bucket's keep line and below its keep score.
 3. **Buy.** Each bucket fills its free places, up to its share, with its highest-scoring ideas not yet held, so a sold International holding is replaced by an International idea and the split stays exact. A bucket short of eligible ideas holds fewer than its share, and the shortfall is not filled from another bucket, except that an emerging bucket's empty places go to the developed one.
 4. **Set the target weights.** Every holding is given its target weight under the fund's weighting scheme, equal or market-cap based ([§9](#weighting)).
 
@@ -384,11 +393,27 @@ With a buffer above 1.0, a holding is not replaced merely because a higher-scori
 
 Staggering is a fund setting. The holdings are divided into two halves: at the start each bucket's holdings are split by alternating down its ranking (ranks 1, 3, 5 … in one half), and a new holding joins the half of the holding whose place it takes. The model portfolio is recalculated twice per recalculation period, each half in turn; for a two-week period, that is every week, so each holding is reviewed every two weeks.
 
-Step 1 applies to both halves: a holding that is no longer a best idea is sold whichever half it is in. Step 2 applies only to the half under review. A holding of the other half that has fallen below the keep line is kept until its own half's turn, and its bucket buys one company fewer that time. New ideas can therefore enter every week while each holding gets the full period, and the changes are spread over every week.
+Step 1 applies to both halves: a holding that is no longer a best idea is sold whichever half it is in. Step 2 applies only to the half under review. A holding of the other half that fails both tests is kept until its own half's turn, and its bucket buys one company fewer that time. New ideas can therefore enter every week while each holding gets the full period, and the changes are spread over every week.
+
+### Example
+
+Take a staggered model portfolio with a keep buffer of 1.0 and a score margin of 90%, and suppose a bucket has 15 places and its 15th-ranked company scores 2,000 points, so the keep score is 90% × 2,000 = 1,800 points. Take five of the bucket's holdings in a week when the scores below the cut-off are close together. A is within the top 15; the other four are outside it and fail the rank test, so the score test decides for them:
+
+| Holding | Half | Rank | Score | Decision |
+|---|---|---|---|---|
+| A | Under review | 12th | 2,110 | **Kept.** It is within the top 15, so it passes the rank test; its score is not checked. |
+| B | Under review | 16th | 1,870 | **Kept.** It is 70 points above the keep score. |
+| C | Under review | 19th | 1,830 | **Kept.** It is four places down, but 30 points above the keep score: its support has barely changed. |
+| D | Under review | 21st | 1,700 | **Sold.** It is 100 points below the keep score, and its half is under review. Its place goes to the bucket's highest-scoring idea not held. |
+| E | Not under review | 23rd | 1,650 | **Kept this week**, though 150 points below the keep score, because its half is reviewed next week. The idea that would take its place is not bought yet. Next week E is sold unless its score is back within 90% of that week's cut-off score. |
 
 ### Choosing the buffer and the schedule
 
-A wider buffer means fewer changes to the list, and fewer trades for a fund that follows it, but the holdings it keeps are the ones whose managers' consensus has weakened. A buffer of 1.0 keeps a model portfolio on its current consensus, at the cost of higher turnover. Much of that turnover comes from names whose scores are close: near a bucket's cut-off, neighbouring names are often a few dozen points apart, less than one manager moving a company from its first idea to its second (256 points), so a small reshuffle in one manager's list can swap them. A score margin keeps a holding through such reshuffles and sells it once its support has really fallen away. A wider buffer, by contrast, keeps a fixed number of extra places whether the scores below the cut-off are close or far apart. Because the margin is a share of the cut-off score, it works the same whatever the number of managers. A staggered schedule limits that turnover: a holding that slips below the line gets until its own half's turn to recover, while new ideas can still enter every week. Both choices are reviewed as history accumulates.
+A wider buffer means fewer changes to the list, and fewer trades for a fund that follows it, but the holdings it keeps are the ones whose managers' consensus has weakened. A buffer of 1.0 keeps a model portfolio on its current consensus, at the cost of higher turnover.
+
+Much of that turnover comes from names whose scores are close: near a bucket's cut-off, neighbouring names are often a few dozen points apart, less than one manager moving a company from its first idea to its second (256 points), so a small reshuffle in one manager's list can swap them. A score margin keeps a holding through such reshuffles and sells it once its support has really fallen away. A wider buffer, by contrast, keeps a fixed number of extra places whether the scores below the cut-off are close or far apart: in the example, a buffer keeping the top 18 would sell C, whose support has not changed. And in a week when the scores below the cut-off are spread out, it would keep a holding that has slipped only to 16th but scores 1,550 – 250 below the keep score, because several managers have lowered or dropped it – which the score margin sells. Because the margin is a share of the cut-off score, it works the same whatever the number of managers.
+
+A staggered schedule limits turnover further: a holding that slips below the keep line gets until its own half's turn to recover, as E does, while new ideas can still enter every week.
 
 ### When the split or a company's classification changes
 
