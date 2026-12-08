@@ -90,7 +90,10 @@ class SecShares:
     MAX_AGE_DAYS = 200          # a count filed within this is current (a 10-K comes up to ~90 days after the year
                                 # end, then ~45 days to the next 10-Q: a filer is never longer than ~140 days without one)
     TOLERANCE = 0.05            # a share count within this of the SEC's agrees with it (buybacks and issues since the cover date)
-    TRIGGER_FACTOR = 1.15       # a stored history this far off the SEC's count is decided by it (Pricing.SHARE_COUNT_TOLERANCE)
+    TRIGGER_FACTOR = 1.15       # a stored history this far off the SEC's count is decided by it (Pricing.SHARE_COUNT_TOLERANCE);
+                                # FMP's quote and history within this of each other agree (Blackstone: 1.15B and 1.23B shares, SEC 751M listed)
+    MAX_ALONE_FACTOR = 1.5      # the SEC's count replaces both FMP counts only within this of the nearer one; further off it counts
+                                # something else - ordinary shares behind traded receipts (BeOne: 1.48B against 114M ADSs)
     MAX_FAILED_SHARE = 0.1      # more new filings whose cover page can't be read than this fails the run...
     MIN_FAILED_TO_RAISE = 5     # ... but a handful never does
 

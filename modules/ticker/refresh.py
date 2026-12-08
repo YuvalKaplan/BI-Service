@@ -248,6 +248,8 @@ def verify_share_count(
     if t.verified_shares is None and not stored_shares_off_profile(stored, profile, currency, today):
         return None, None
     sec = share_counts.current_count(t, today)
+    if sec is not None and not share_counts.is_comparable(sec.shares, [shares, t.verified_shares]):
+        sec = None      # counts other shares (ordinary shares behind traded receipts): the other sources decide
     if sec is not None:
         # A US filer's US-dollar listing: its latest 10-Q / 10-K cover page decides alone.
         if share_counts.agrees(shares, sec.shares):

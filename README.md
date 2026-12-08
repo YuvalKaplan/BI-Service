@@ -454,7 +454,7 @@ All market caps are converted to **USD** using the historical exchange rate for 
 FMP has no single consistent share count: its live quote (profile, quote and market-cap endpoints) and its daily market-cap history – the one stored and validated day by day – each carry their own, and either can be wrong, or count only some of a company's share classes. A history on a wrong count passes every daily check while it stays steady. For every company of the screen just stored (its master, a home line), the check compares the screen's quote cap with the stored cap of that date, both in dollars. Where they are **1.5-fold or more apart** (`config.ShareCheck.UNCONFIRMED_FACTOR`) one of them is badly wrong (Anthropic, December 2026: quote 13.8B shares, history 7.7B – newly listed, no financials yet) and a source independent of both decides, within 5%:
 
 1. the company's latest 10-Q / 10-K cover page ([SEC share counts](#7-share-counts-cover-pages)) – a US filer's US-dollar listing;
-2. else FMP's quarterly financials (weighted-average shares).
+2. else – or when the SEC's count is 1.5-fold or more from both, counting other shares – FMP's quarterly financials (weighted-average shares).
 
 Agreeing with the history settles it; agreeing with the quote makes the quote's count the listing's [verified share count](#profile-refresh), its history is rewritten to it and the company caps refreshed. A gap neither settles is **unconfirmed**: best ideas leave the company out ([step 7](#7-best-ideas)) until a later check finds the gap closed or settled, and the cron email lists it (each one a data alert). Nothing is chosen by hand. Every gap is stored in `screener_share_check` (per screen date: quote cap, stored cap, the deciding source – none when unconfirmed – and the count verified); best ideas read the check of the latest screen on or before the run date, at most 14 days old (`MAX_AGE_DAYS`), and the [pre-generation check](#11-pre-generation-check) lists a held company that is unconfirmed (it would be sold).
 
@@ -636,8 +636,8 @@ Not Form N-CEN's Item C.7.k (whether the fund relied on Rule 6c-11, the ETF rule
 Then every such listing whose stored history is 1.15-fold or more off a count filed within 200 days (`config.SecShares`) is settled (`share_counts.decide`):
 
 - the quote agrees with the SEC (within 5%) – the quote's count becomes the listing's [verified share count](#profile-refresh) and its history is rewritten to it;
-- else, when the quote and the history disagree too and the company has a single class – the SEC's count does;
-- else nothing – FMP's quote and history agreeing against the SEC is most often a count that changed since the cover date (a merger), or classes worth different amounts (a Berkshire A share is 1,500 B shares; summed classes are the company only when they are worth the same). It's listed in the run's report.
+- else, when the quote and the history disagree too (by 15% or more), the company has a single class and the SEC's count is within 1.5-fold of one of them (`MAX_ALONE_FACTOR`) – the SEC's count does. Further off it counts other shares: a 10-Q filer whose US line trades receipts states its ordinary shares (BeOne Medicines: 1.48B against 114M receipts, 13 shares each), an Up-C its listed class alone (Blackstone: 751M against the whole company's 1.2B) – both were set on the first production run, 8 December 2026, and reverted;
+- else nothing – FMP's quote and history agreeing (within 15%) against the SEC is most often a count that changed since the cover date (a merger), or classes worth different amounts (a Berkshire A share is 1,500 B shares; summed classes are the company only when they are worth the same). It's listed in the run's report.
 
 The company caps are refreshed after. The weekly profile refresh and the generation day's [share-count check](#share-count-check) read the stored counts.
 

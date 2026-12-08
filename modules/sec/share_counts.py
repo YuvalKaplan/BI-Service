@@ -15,8 +15,10 @@ the classes' total. Then decide() lets it settle every listing whose stored hist
 config.SecShares.TRIGGER_FACTOR or more off it:
   - the quote agrees with the SEC (config.SecShares.TOLERANCE): the quote's count becomes the
     listing's verified count (ticker.verified_shares) and the history is rewritten to it;
-  - else, when the quote and the history disagree too and the company has a single class: the
-    SEC's count does;
+  - else, when the quote and the history disagree too (by config.SecShares.TRIGGER_FACTOR), the
+    company has a single class and the SEC's count is within config.SecShares.MAX_ALONE_FACTOR of
+    one of them: the SEC's count does (further off it counts something else: a 10-Q filer whose
+    US line trades receipts states ordinary shares - BeOne, 13 to an ADS);
   - else nothing - the quote and the history agreeing against the SEC is most often a count that
     changed since the cover date (a merger) or classes worth different amounts (Berkshire's A
     share is 1,500 B shares; summed classes are the company only when they are worth the same).
@@ -132,15 +134,21 @@ def agrees(a: float | None, b: float | None, tolerance: float = config.SecShares
     return bool(a) and bool(b) and a > 0 and b > 0 and max(a, b) / min(a, b) <= 1 + tolerance
 
 
+def is_comparable(sec_shares: float, counts: list[float | None]) -> bool:
+    """Whether an SEC count is within config.SecShares.MAX_ALONE_FACTOR of one of FMP's counts - the
+    same shares, not ordinary shares behind receipts or the listed class of an Up-C."""
+    return any(agrees(sec_shares, c, config.SecShares.MAX_ALONE_FACTOR - 1) for c in counts if c)
+
+
 def decide(stored: float, quote: float | None, sec: SecShareCount) -> tuple[float | None, str]:
     """(the share count to verify, why) for a listing whose stored history (stored: its share
     count) is off the SEC's count; (None, why) when the SEC can't settle it (the module's docstring)."""
     if agrees(quote, sec.shares):
         return quote, f"quote ({quote:,.0f}) and SEC ({sec.shares:,.0f}, {sec.form_type} {sec.filing_date}) agree against the history ({stored:,.0f})"
-    if agrees(quote, stored):
+    if agrees(quote, stored, config.SecShares.TRIGGER_FACTOR - 1):
         return None, (f"FMP's quote ({quote:,.0f}) and history ({stored:,.0f}) agree against the SEC ({sec.shares:,.0f}"
                       f"{f' over {sec.classes} classes' if sec.classes > 1 else ''}, {sec.form_type} {sec.filing_date})")
-    if sec.classes == 1:
+    if sec.classes == 1 and is_comparable(sec.shares, [stored, quote]):
         return sec.shares, (f"SEC count {sec.shares:,.0f} ({sec.form_type} {sec.filing_date}) against the history ({stored:,.0f})"
                             + (f" and the quote ({quote:,.0f})" if quote else ""))
     return None, (f"SEC {sec.shares:,.0f} over {sec.classes} classes ({sec.form_type} {sec.filing_date}) agrees with neither "

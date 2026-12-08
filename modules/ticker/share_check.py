@@ -114,18 +114,24 @@ def run(screen_date: date | None = None) -> ShareCheckStats:
         gap = f"quote ${quote_cap / 1e9:,.1f}B ({quote_real / 1e9:,.2f}B shares), history ${s_cap / 1e9:,.1f}B ({stored_real / 1e9:,.2f}B shares)"
 
         decided_by, verified, why = None, None, None
+        sources = []
         sec = share_counts.current_count(t, screen_date)
         if sec is not None:
-            source = (SEC, f"SEC {sec.shares / 1e9:,.2f}B ({sec.form_type} {sec.filing_date})", sec.shares)
-        else:
+            sources.append((SEC, f"SEC {sec.shares / 1e9:,.2f}B ({sec.form_type} {sec.filing_date})", sec.shares))
+        if sec is None or not share_counts.is_comparable(sec.shares, [stored_real, quote_real]):
+            # No SEC count, or one counting other shares (ordinary shares behind traded receipts):
+            # the financials decide.
             financial = api_stocks.get_quarterly_weighted_shares(resolver.get_full_symbol(t))
-            source = (FINANCIALS, f"FMP financials {financial / 1e9:,.2f}B", financial) if financial else None
-        if source is not None:
-            kind, text, count = source
+            if financial:
+                sources.append((FINANCIALS, f"FMP financials {financial / 1e9:,.2f}B", financial))
+        for kind, text, count in sources:
             if share_counts.agrees(count, stored_real, config.ShareCheck.TOLERANCE):
                 decided_by, why = kind, f"{text} agrees with the history"
             elif share_counts.agrees(count, quote_real, config.ShareCheck.TOLERANCE):
                 decided_by, verified, why = kind, quote_shares, f"{text} agrees with the quote"
+            if decided_by:
+                break
+        source = sources[-1] if sources else None
 
         items.append(ScreenerShareCheck(screen_date=screen_date, ticker_id=tid, quote_cap=quote_cap, stored_cap=s_cap,
                                         decided_by=decided_by, verified_shares=verified))
