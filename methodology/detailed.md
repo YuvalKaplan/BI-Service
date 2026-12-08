@@ -313,7 +313,8 @@ Each fund is defined by a strategy:
 | Rank points | The points a company earns for each rank on a manager's list (by default 512 for #1 down to 1 for #10, each rank half the one above – [below](#the-candidate-list)) |
 | ESG | Optionally, ESG-qualified companies only ([§11](#11-esg-screen)) |
 | Weighting | Equal, or market-cap based ([below](#weighting)) |
-| Recalculation frequency | Every week or every two weeks; staggered optionally ([§10](#10-maintaining-the-model-portfolio)). Every recalculation sets the holdings' target weights |
+| Recalculation frequency | Every week or every two weeks. Every recalculation sets the holdings' target weights |
+| Keep score | A holding is kept while its score is at least this percentage of its bucket's cut-off score: fixed (90% by default) or alternating weekly between two percentages ([§10](#10-maintaining-the-model-portfolio)) |
 | Restrictions | Optionally specific ETFs only, or specific exchanges |
 
 Every fund draws on **all active ETFs** unless restricted.
@@ -367,63 +368,59 @@ So a stock that is the #2 of three managers (768) comes ahead of one that is the
 
 This section describes the **model portfolio**: the list of holdings and their target weights that the method produces for each fund. Its buys and sells are changes to that list, not trades. A fund that follows the model trades to match it, and keeps its positions close to their target weights as prices move, by its rebalancing rules (end of this section).
 
-A model portfolio is recalculated on the weekly generation day once its recalculation period – one or two weeks – has passed. A staggered model portfolio is recalculated every week and reviews half of its holdings each time ([below](#staggered-recalculation)).
+A model portfolio is recalculated on the weekly generation day once its recalculation period – one or two weeks – has passed.
 
-### Keeping a holding: rank and score
+### Keeping a holding: the keep score
 
-Each bucket's *top list* is its share of the holdings, by score; the score of the list's last company is the bucket's *cut-off score*. A holding stays if it passes either of two tests, and neither takes precedence:
+Each bucket's *top list* is its share of the holdings, by score; the score of the list's last company is the bucket's *cut-off score*. A holding is kept while its score is at least the fund's keep score percentage × the bucket's cut-off score – the bucket's *keep score*. Every company on the top list scores at least the cut-off score, so it passes. Below the top list, a holding stays however many places down it is, as long as its score holds up.
 
-1. **Rank:** it is within its bucket's *keep line* – the top *keep buffer* × the bucket's share of the holdings, by score. The keep buffer is a fund setting, 1.25 by default: a 50-holding model portfolio of 33 US and 17 International holdings keeps a US holding while it is within the top 42 US ideas, and an International one within the top 22. At 1.0 the keep line is the cut-off itself.
-2. **Score:** its score is at least the fund's *score margin* × the bucket's cut-off score – the *keep score*. The score margin is a fund setting, none by default; with a margin of 90% and a cut-off score of 2,000 points, the keep score is 1,800, however many places below the keep line the holding is ([example](#example)). Without a margin, only the rank test applies.
+The keep score percentage is a fund setting, 90% by default. It is either:
 
-A holding that fails both is sold at the recalculation (step 2 below; in a staggered model portfolio, at its half's review). One that is no longer among any manager's best ideas is sold at once (step 1).
+- **Fixed:** the same percentage at every recalculation; or
+- **Alternating:** two percentages used in turn, one in even weeks and the other in odd weeks – for example 90% one week and 80% the next. A fund with an alternating keep score is recalculated every week.
 
 ### The recalculation
 
 Each recalculation, in this order:
 
 1. **Sell holdings that are no longer a best idea.** A holding that is no longer among the best ideas of any of its region's managers is sold.
-2. **Sell holdings that fail both tests:** below their bucket's keep line and below its keep score.
+2. **Sell holdings below their bucket's keep score.**
 3. **Buy.** Each bucket fills its free places, up to its share, with its highest-scoring ideas not yet held, so a sold International holding is replaced by an International idea and the split stays exact. A bucket short of eligible ideas holds fewer than its share, and the shortfall is not filled from another bucket, except that an emerging bucket's empty places go to the developed one.
 4. **Set the target weights.** Every holding is given its target weight under the fund's weighting scheme, equal or market-cap based ([§9](#weighting)).
 
-With a buffer above 1.0, a holding is not replaced merely because a higher-scoring idea has appeared. Places are freed only by sells, so a new idea scoring inside the cut-off can wait outside the model portfolio until a place frees up. With a buffer of 1.0 and no score margin, the model portfolio holds exactly each bucket's top list, and an idea that rises into it replaces the bucket's lowest holding at the next recalculation. With a score margin, it does so once the holding's score has fallen more than the margin below the cut-off score.
-
-### Staggered recalculation
-
-Staggering is a fund setting. The holdings are divided into two halves: at the start each bucket's holdings are split by alternating down its ranking (ranks 1, 3, 5 … in one half), and a new holding joins the half of the holding whose place it takes. The model portfolio is recalculated twice per recalculation period, each half in turn; for a two-week period, that is every week, so each holding is reviewed every two weeks.
-
-Step 1 applies to both halves: a holding that is no longer a best idea is sold whichever half it is in. Step 2 applies only to the half under review. A holding of the other half that fails both tests is kept until its own half's turn, and its bucket buys one company fewer that time. New ideas can therefore enter every week while each holding gets the full period, and the changes are spread over every week.
+A holding is not replaced merely because a higher-scoring idea has appeared: places are freed only by sells. An idea that rises into the top list replaces the bucket's lowest holding once that holding's score has fallen below the keep score.
 
 ### Example
 
-Take a staggered model portfolio with a keep buffer of 1.0 and a score margin of 90%, and suppose a bucket has 15 places and its 15th-ranked company scores 2,000 points, so the keep score is 90% × 2,000 = 1,800 points. Take five of the bucket's holdings in a week when the scores below the cut-off are close together. A is within the top 15; the other four are outside it and fail the rank test, so the score test decides for them:
+Suppose a bucket has 15 places, its 15th-ranked company scores 2,000 points and the fund's keep score percentage is 90%, so the keep score is 90% × 2,000 = 1,800 points. Five of the bucket's holdings in a week when the scores below the cut-off are close together:
 
-| Holding | Half | Rank | Score | Decision |
-|---|---|---|---|---|
-| A | Under review | 12th | 2,110 | **Kept.** It is within the top 15, so it passes the rank test; its score is not checked. |
-| B | Under review | 16th | 1,870 | **Kept.** It is 70 points above the keep score. |
-| C | Under review | 19th | 1,830 | **Kept.** It is four places down, but 30 points above the keep score: its support has barely changed. |
-| D | Under review | 21st | 1,700 | **Sold.** It is 100 points below the keep score, and its half is under review. Its place goes to the bucket's highest-scoring idea not held. |
-| E | Not under review | 23rd | 1,650 | **Kept this week**, though 150 points below the keep score, because its half is reviewed next week. The idea that would take its place is not bought yet. Next week E is sold unless its score is back within 90% of that week's cut-off score. |
+| Holding | Rank | Score | Decision |
+|---|---|---|---|
+| A | 12th | 2,110 | **Kept.** It is on the top list, so it scores above the cut-off score and the keep score. |
+| B | 16th | 1,870 | **Kept.** It is 70 points above the keep score. |
+| C | 19th | 1,830 | **Kept.** It is four places down, but 30 points above the keep score: its support has barely changed. |
+| D | 21st | 1,700 | **Sold.** It is 100 points below the keep score. Its place goes to the bucket's highest-scoring idea not held. |
+| E | 23rd | 1,650 | **Sold.** It is 150 points below the keep score. |
 
-### Choosing the buffer and the schedule
+With an alternating keep score of 90% / 80%, the next week's percentage is 80%: at the same scores the keep score would be 80% × 2,000 = 1,600 points, and D and E would also be kept that week.
 
-A wider buffer means fewer changes to the list, and fewer trades for a fund that follows it, but the holdings it keeps are the ones whose managers' consensus has weakened. A buffer of 1.0 keeps a model portfolio on its current consensus, at the cost of higher turnover.
+### Choosing the keep score
 
-Much of that turnover comes from names whose scores are close: near a bucket's cut-off, neighbouring names are often a few dozen points apart, less than one manager moving a company from its first idea to its second (256 points), so a small reshuffle in one manager's list can swap them. A score margin keeps a holding through such reshuffles and sells it once its support has really fallen away. A wider buffer, by contrast, keeps a fixed number of extra places whether the scores below the cut-off are close or far apart: in the example, a buffer keeping the top 18 would sell C, whose support has not changed. And in a week when the scores below the cut-off are spread out, it would keep a holding that has slipped only to 16th but scores 1,550 – 250 below the keep score, because several managers have lowered or dropped it – which the score margin sells. Because the margin is a share of the cut-off score, it works the same whatever the number of managers.
+Much of a model portfolio's turnover comes from names whose scores are close: near a bucket's cut-off, neighbouring names are often a few dozen points apart, less than one manager moving a company from its first idea to its second (256 points), so a small reshuffle in one manager's list can swap them. The keep score keeps a holding through such reshuffles and sells it once its support has really fallen away. A lower percentage keeps holdings longer – fewer changes to the list, and fewer trades for a fund that follows it – but the holdings it keeps are ones whose managers' consensus has weakened.
 
-A staggered schedule limits turnover further: a holding that slips below the keep line gets until its own half's turn to recover, as E does, while new ideas can still enter every week.
+The keep score measures support, not places. A rule keeping a fixed number of extra places below the cut-off would treat every slip the same: in the example, one keeping the top 18 would sell C, whose support has not changed. And in a week when the scores below the cut-off are spread out, it would keep a holding that has slipped only to 16th but scores 1,550 – 250 below the keep score, because several managers have lowered or dropped it – which the keep score sells. Because the keep score is a share of the cut-off score, it works the same whatever the number of managers.
+
+An alternating keep score sits between its two percentages. A holding that falls between them is sold only in a week using the higher percentage, so it may get a week to recover; one that falls below the lower percentage is sold at once.
 
 ### When the split or a company's classification changes
 
-When the quarterly market split changes, each bucket's share changes with it. With a buffer of 1.0 and no score margin, a bucket now above its share sells its lowest-scored holdings beyond it (in a staggered model portfolio, as each half comes up for review), and the freed places go to the bucket below its share, so the new split is reached within one recalculation period. With a buffer above 1.0, or a score margin, holdings within the keep line are not sold just to move it: the bucket above its share makes no buys until its own sells bring it down.
+When the quarterly market split changes, each bucket's share, and with it its cut-off score, changes. A bucket now above its share sells its holdings below the new keep score and makes no buys until it is back to its share; the freed places go to the bucket below its share. The new split is therefore reached as holdings fall below the keep score – at once when the scores around the new cut-off are spread out, later when they are close.
 
-When a company's style or market changes, it moves to the other bucket, where it is measured against that bucket's benchmark and kept only while it is within that bucket's keep line.
+When a company's style or market changes, it moves to the other bucket, where it is measured against that bucket's benchmark and kept only while its score is at least that bucket's keep score.
 
 ### Other rules
 
-- **A large-cap holding that falls below the large-cap line** is not sold for that reason alone. It stays while it keeps its place by score, but a company below the line can never be a new buy.
+- **A large-cap holding that falls below the large-cap line** is not sold for that reason alone. It stays while its score is at least its bucket's keep score, but a company below the line can never be a new buy.
 - **Corporate changes** don't change the list. Holdings are tracked by company, so a change in a company's primary listing, for example after a re-listing, doesn't cause a sale and re-purchase.
 - **No ideas at all**, for example during a data outage: the model portfolio keeps its holdings unchanged rather than selling them.
 
@@ -515,14 +512,12 @@ Alerts are raised only on companies that could enter or leave a model portfolio 
 | **Consensus score** | The sum of the rank points a company earns from every manager ranking it. |
 | **Developed / emerging market** | An International company's market in FTSE's classification, the index family behind the international index funds (Korea developed). |
 | **Float factor** | The investable share of a company's equity, from the index funds' holdings or free float. |
-| **Half** | In a staggered fund, one of the two groups its holdings are divided into. The halves are reviewed in turn, so each holding is reviewed once per recalculation period. |
-| **Keep buffer** | How far below its bucket's cut-off a holding may fall and still be kept, as a multiple of the bucket's share (default 1.25). At 1.0 a holding is kept only while it is within its bucket's top list. |
+| **Keep score** | The score a holding must keep to stay: a fund-set percentage (fixed, or alternating weekly between two) of its bucket's cut-off score, the score of the bucket's last place. |
 | **Market split** | A fund's division of its holdings by the float-adjusted weights of the reference benchmarks (US / International; growth / value within the US; developed / emerging within International), recalculated quarterly. |
 | **Primary listing** | The listing that represents a company: its home-market ordinary shares. |
 | **Rank** | A company's position in a manager's best-ideas list (1 = largest overweight). |
 | **Rebalancing** | Trading by a fund that follows a model portfolio to keep its positions close to their target weights. The model portfolio itself doesn't rebalance. |
 | **Recalculation** | A fund's periodic review of its model portfolio: its sells, buys and target weights, from the latest best ideas. |
-| **Score margin** | A fund setting: a holding below its bucket's keep line is still kept while its score is at least this share of the bucket's cut-off score (the score of its last place). |
 | **Source ETF** | The ETF with the largest active weight in a fund holding. |
 | **Target weight** | A holding's weight in the model portfolio, set at each recalculation by the fund's weighting scheme (equal or market-cap based). |
 
@@ -586,9 +581,7 @@ Alerts are raised only on companies that could enter or leave a model portfolio 
 |-----------|-------|
 | Rank points, ranks 1–10 | 512, 256, 128, 64, 32, 16, 8, 4, 2, 1 |
 | Market split (US / International; growth / value, US; developed / emerging, International) | Float-adjusted reference benchmark totals, recalculated quarterly – 65.0% / 35.0%; 57.5% / 42.5%; 73.5% / 26.5% (November 2026) |
-| Staggered recalculation | A fund setting: two halves reviewed on alternate weeks, each every recalculation period – the Global fund (two-week period, a half every week) |
-| Keep buffer | A fund setting: a holding is kept while in the top *buffer* × its bucket's share of holdings, by score – default 1.25; the Global fund 1.0 (exactly the top list) |
-| Score margin | A fund setting: a holding is also kept while its score is at least this share of its bucket's cut-off score – default none; the Global fund 90% |
+| Keep score | A fund setting: a holding is kept while its score is at least this percentage of its bucket's cut-off score – fixed or alternating weekly between two; default 90% fixed; the Global fund 90% / 80% alternating |
 | Market-cap weighting: exponent / cap / floor | 0.5 (square root) / 10% / 1% |
 | ESG: risk rating / ESG score / governance | AAA–B / ≥ 50 / ≥ 50 |
 | Weekly generation | Wednesday on Tuesday's close (moved around NYSE holidays) |

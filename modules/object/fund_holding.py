@@ -10,7 +10,8 @@ def fetch_funds_holdings(fund_id: int, eval_date: date) -> List[FundHolding]:
         with db_pool_instance.get_connection() as conn:
             with conn.cursor(row_factory=class_row(FundHolding)) as cur:
                 cur.execute("""
-                    SELECT * FROM fund_holding
+                    SELECT fund_id, ticker_id, holding_date, ranking, score, source_etf_id, max_delta, weight
+                    FROM fund_holding
                     WHERE fund_id = %s
                       AND holding_date = (
                           SELECT MAX(holding_date)
@@ -87,9 +88,9 @@ def insert_fund_holding(items: List[FundHolding]) -> None:
 
                 cur.executemany("""
                     INSERT INTO fund_holding (
-                        fund_id, ticker_id, holding_date, ranking, score, source_etf_id, max_delta, weight, half
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s);
-                """, [(i.fund_id, i.ticker_id, i.holding_date, i.ranking, i.score, i.source_etf_id, i.max_delta, i.weight, i.half)
+                        fund_id, ticker_id, holding_date, ranking, score, source_etf_id, max_delta, weight
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s);
+                """, [(i.fund_id, i.ticker_id, i.holding_date, i.ranking, i.score, i.source_etf_id, i.max_delta, i.weight)
                       for i in items])
 
             conn.commit()
