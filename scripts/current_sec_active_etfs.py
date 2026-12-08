@@ -13,6 +13,9 @@ the SEC blocks the hosted cron's IP, so it can't read EDGAR itself):
      size, value / growth, sectors, countries and emerging share - placed in provider_etf.
      --refresh-all profiles every listed fund again (needed once after migration 18).
   4. Applies the selection rules (modules/sec/etf_selection.py): each provider ETF's status.
+  5. Reads the shares outstanding on the screened US companies' latest 10-Q / 10-K cover pages
+     (sec_share_count - modules/sec/share_counts.py; ~1,000 companies, ~10 minutes the first
+     time, then only new filings) and lets them settle the stored histories they are far off.
 
 Writes .output/sec_active_etfs.csv: every current fund with its strategy and, for the equity
 funds, their profile, status, latest holdings date, the rules they fail and the holdings measures
@@ -34,7 +37,7 @@ import sys
 from collections import Counter
 from modules.object.exit import cleanup
 from modules.object import sec_active_etf, sec_etf_classification
-from modules.sec import etf_profile, etf_selection, ncen, prospectus
+from modules.sec import etf_profile, etf_selection, ncen, prospectus, share_counts
 
 atexit.register(cleanup)
 
@@ -57,6 +60,7 @@ if __name__ == '__main__':
     print(etf_profile.summary(profiles))
     if profiles.selection is not None:
         print("\n" + etf_selection.summary(profiles.selection))
+    print("\n" + share_counts.summary(share_counts.run()))
 
     current = sec_active_etf.fetch_current(ncen.filed_since())
     classes = sec_etf_classification.fetch_all()

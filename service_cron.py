@@ -7,7 +7,7 @@ from modules.core.db import db_pool_instance, ENVIRONMENT
 from modules.core import sender, text_format
 from modules.calc.model_fund import results_to_string
 from modules.cron import categorize_downloader, etf_downloader, best_ideas_generator, funds_update, benchmark_generator, screener, company_builder, market_split, pre_generation, schedule
-from modules.ticker import esg, free_float, index_funds, master, refresh, style, valuation
+from modules.ticker import esg, free_float, index_funds, master, refresh, share_check, style, valuation
 from modules.sec import etf_selection, ncen
 from modules.object import fund_holding
 
@@ -175,6 +175,17 @@ if __name__ == '__main__':
             except Exception as e:
                 sender.send_admin(subject="Best Ideas Cron Failed", message=f"Failed on the free float refresh with error:\n{e}\n\n")
                 raise e
+
+            # Each screened company's quote against its stored history: a large gap nothing settles
+            # leaves the company out of best ideas (share_check). A failure only drops the check -
+            # nobody is left out that way - and is an alert.
+            try:
+                shares = share_check.run()
+                sections.append(share_check.summary(shares))
+                alerts += [f"share count unconfirmed: {u}" for u in shares.unconfirmed]
+            except Exception as e:
+                log.record_error(f"Share check failed: {e}")
+                alerts.append(f"the share check failed: {e}")
 
             try:
                 companies = company_builder.run()

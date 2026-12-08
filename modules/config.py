@@ -83,6 +83,17 @@ class Prospectus:
     MIN_FAILED_TO_RAISE = 5     # ... but a handful never does
 
 
+
+class SecShares:
+    """Shares outstanding from US filers' 10-Q / 10-K cover pages (modules/sec/share_counts.py)."""
+    FORMS = ('10-Q', '10-K')    # domestic filers' reports (a 20-F counts ordinary shares, its US line trades receipts)
+    MAX_AGE_DAYS = 200          # a count filed within this is current (a 10-K comes up to ~90 days after the year
+                                # end, then ~45 days to the next 10-Q: a filer is never longer than ~140 days without one)
+    TOLERANCE = 0.05            # a share count within this of the SEC's agrees with it (buybacks and issues since the cover date)
+    TRIGGER_FACTOR = 1.15       # a stored history this far off the SEC's count is decided by it (Pricing.SHARE_COUNT_TOLERANCE)
+    MAX_FAILED_SHARE = 0.1      # more new filings whose cover page can't be read than this fails the run...
+    MIN_FAILED_TO_RAISE = 5     # ... but a handful never does
+
 class EtfProfile:
     """The SEC active ETFs' FMP profiles (modules/sec/etf_profile.py)."""
     PROFILE_REFRESH_DAYS = 28   # a fund's profile is checked again after this long (or after a newer filing)
@@ -197,6 +208,14 @@ class Refresh:
     HISTORY_COUNT_DAYS = 10     # the days of FMP's market-cap history index_backs_quote reads the history's share count from
     SAME_SHARES_TOLERANCE = 0.005  # a verified share count within this of the quote's is kept as it is
 
+
+
+class ShareCheck:
+    """The screened companies' quote against their stored history (modules/ticker/share_check.py)."""
+    UNCONFIRMED_FACTOR = 1.5    # a quote cap this far off the stored one needs a deciding source, or the company is
+                                # left out of best ideas (Anthropic, Dec 2026: quote 13.8B shares, history 7.7B)
+    TOLERANCE = 0.05            # a share count within this of the SEC's / the financials' agrees with it
+    MAX_AGE_DAYS = 14           # best ideas use the check of the latest screen this recent
 
 class Pricing:
     """Validated prices and market caps, FMP glitch repair, FX (modules/ticker/pricing.py)."""
