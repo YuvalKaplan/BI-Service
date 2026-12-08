@@ -5,6 +5,7 @@ from modules import config
 from modules.core import api_stocks
 from modules.object import ticker, ticker_value
 from modules.object.ticker import Ticker
+from modules.sec import share_counts
 from modules.ticker import company, pricing
 from modules.ticker import util as tu
 from modules.ticker.resolver import TickerResolver, profile_invalid_reason, NOT_TRADING
@@ -225,9 +226,12 @@ def verify_share_count(
     """(the ticker's verified_shares after this check, what changed — None when nothing did).
 
     When the stored history is off the profile's share count (stored_shares_off_profile), or the
-    ticker already has a verified count, a second source breaks the tie: FMP's quarterly
-    financials (their weighted share count within config.Refresh.FINANCIALS_TOLERANCE of the profile's), else the
-    index funds (index_backs_quote). Either makes the profile's count verified — two sources
+    ticker already has a verified count, a second source breaks the tie: for a US filer's
+    US-dollar listing its latest 10-Q / 10-K cover page alone (share_counts.current_count, within
+    config.SecShares.TOLERANCE; a verified count it backs is kept when the quote moves off it);
+    else FMP's quarterly financials (their weighted share count within
+    config.Refresh.FINANCIALS_TOLERANCE of the profile's), else the index funds
+    (index_backs_quote). Either makes the profile's count verified — two sources
     against FMP's history, which pricing.clean_market_caps then repairs on every fetch. The profile
     isn't trusted alone: it can be the wrong side (SABESP), and then the financials and the index
     agree with the history instead. A verified count follows the profile while a second source
@@ -243,9 +247,17 @@ def verify_share_count(
     shares = cap / price
     if t.verified_shares is None and not stored_shares_off_profile(stored, profile, currency, today):
         return None, None
-    financial = api_stocks.get_quarterly_weighted_shares(full_symbol)
-    unit = tu.minor_unit_factor(profile.get('currency'))
-    if financial and abs(financial / (shares * unit) - 1) <= config.Refresh.FINANCIALS_TOLERANCE:
+    sec = share_counts.current_count(t, today)
+    if sec is not None:
+        # A US filer's US-dollar listing: its latest 10-Q / 10-K cover page decides alone.
+        if share_counts.agrees(shares, sec.shares):
+            witness = 'SEC filing'
+        elif t.verified_shares and share_counts.agrees(t.verified_shares, sec.shares):
+            return t.verified_shares, None      # the SEC backs the verified count, not the quote (share_counts.apply)
+        else:
+            witness = None
+    elif ((financial := api_stocks.get_quarterly_weighted_shares(full_symbol))
+          and abs(financial / (shares * tu.minor_unit_factor(profile.get('currency'))) - 1) <= config.Refresh.FINANCIALS_TOLERANCE):
         witness = 'financials'
     elif index_backs_quote(t, full_symbol, profile, stored, currency, today):
         witness = 'index funds'
@@ -257,7 +269,7 @@ def verify_share_count(
         verb = 'set' if t.verified_shares is None else f'updated from {t.verified_shares:,.0f}'
         return shares, f"verified share count {verb} to {shares:,.0f} (quote and {witness} agree against FMP's history)"
     if t.verified_shares is not None:
-        return None, "verified share count cleared (neither the financials nor the index funds agree with the quote)"
+        return None, "verified share count cleared (no second source - SEC, financials, index funds - agrees with the quote)"
     return None, None
 
 

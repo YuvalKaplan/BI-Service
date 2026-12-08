@@ -27,7 +27,7 @@ from datetime import date, timedelta
 from modules import config
 from modules.calc import model_fund
 from modules.cron import best_ideas_generator, funds_update, schedule
-from modules.object import fund, fund_holding, ticker, ticker_value
+from modules.object import fund, fund_holding, screener_share_check, ticker, ticker_value
 from modules.object.ticker import Ticker
 from modules.sec import etf_selection
 from modules.ticker import index_funds, pricing
@@ -86,7 +86,9 @@ def company_problems(ticker_ids: set[int], as_of: date) -> dict[int, tuple[Ticke
       - the id given is now another company's sibling;
       - no market cap for config.PreGeneration.STALE_VALUE_DAYS;
       - missing from its region's latest stored benchmark though it meets the large-cap rule
-        (index_funds.passes_large) - its benchmark weight is imputed."""
+        (index_funds.passes_large) - its benchmark weight is imputed;
+      - its share count unconfirmed in the latest check (share_check): left out of best ideas, so a
+        holding is sold."""
     if not ticker_ids:
         return {}
     masters = ticker.fetch_master_info_by_ids(list(ticker_ids))
@@ -100,6 +102,7 @@ def company_problems(ticker_ids: set[int], as_of: date) -> dict[int, tuple[Ticke
     universes = {region: best_ideas_generator.get_market_weights(bid, as_of, cache)
                  for region, bid in etf_selection.benchmark_ids().items() if bid}
     cutoffs = index_funds.large_cutoffs(as_of)
+    unconfirmed = screener_share_check.fetch_unconfirmed(as_of, config.ShareCheck.MAX_AGE_DAYS)
 
     out: dict[int, tuple[Ticker, list[str]]] = {}
     for tid in ticker_ids:
@@ -126,6 +129,9 @@ def company_problems(ticker_ids: set[int], as_of: date) -> dict[int, tuple[Ticke
                 and index_funds.passes_large(c.company_market_cap, c.float_factor, cutoffs.get(c.region)):
             problems.append(f"missing from the {c.region} benchmark of {universe.holding_date} though it meets the large-cap rule "
                             f"(cap ${(c.company_market_cap or 0) / 1e9:,.1f}B) - its benchmark weight is imputed")
+        if (gap := unconfirmed.get(cid)) is not None:
+            problems.append(f"share count unconfirmed (quote ${gap.quote_cap / 1e9:,.1f}B, history ${gap.stored_cap / 1e9:,.1f}B "
+                            f"on {gap.screen_date}) - left out of best ideas")
         out[tid] = (c, problems)
     return out
 

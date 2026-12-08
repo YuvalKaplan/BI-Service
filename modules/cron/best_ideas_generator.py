@@ -17,7 +17,7 @@ from modules.object.fund_analysis import FundAnalysis
 from modules.object.ticker import Ticker
 from modules.cron import benchmark_generator
 from modules.sec import etf_selection
-from modules.ticker import company, index_funds
+from modules.ticker import company, index_funds, share_check
 
 
 @dataclass
@@ -30,6 +30,7 @@ class EtfInputs:
     master_info: dict[int, tuple[int | None, float | None]]
     regions: dict[int, str | None] = field(default_factory=dict)   # company (master) id -> ticker.region
     unscreened: set[int] = field(default_factory=set)              # companies with no listing on a screened exchange
+    unconfirmed: set[int] = field(default_factory=set)             # companies whose share count is unconfirmed (share_check)
     unpriced_ticker_ids: list[int] = field(default_factory=list)
     quarantined: list[QuarantinedHolding] = field(default_factory=list)
     total_holdings: int = 0                        # after aggregation, excluding quarantined
@@ -132,6 +133,7 @@ def prepare_etf_inputs(pe: provider_etf.ProviderEtf, up_to_date: date | None = N
         master_info=master_info,
         regions=ticker.fetch_regions_by_ids(list(company_ids)),
         unscreened=ticker.fetch_unscreened_companies(list(company_ids), list(config.Screener.SCREENER_EXCHANGES)),
+        unconfirmed=share_check.unconfirmed_companies(before or up_to_date or date.today()) & company_ids,
         unpriced_ticker_ids=[h.ticker_id for h in holdings if h.ticker_id and h.ticker_id not in priced_ids],
         quarantined=quarantined,
         total_holdings=len(holdings),
@@ -307,15 +309,20 @@ def compute_active_weights(inputs: EtfInputs, universe: UniverseWeights | None =
     # its benchmark weight is never measured; its prices come from thin OTC lines; a fund could only
     # buy the OTC line. It keeps its weights, so the ETF's other weights don't move.
     grouped["unscreened"] = grouped["ticker_id"].map(lambda t: int(t) in inputs.unscreened)
+    # A company whose quote and stored history are config.ShareCheck.UNCONFIRMED_FACTOR apart with no
+    # source to settle which is right (share_check) is left out the same way: its benchmark weight
+    # and cap can be off by that factor (by decision, Dec 2026 - Anthropic).
+    grouped["unconfirmed"] = grouped["ticker_id"].map(lambda t: int(t) in inputs.unconfirmed)
     return grouped
 
 
 def select_best_ideas(weights: pd.DataFrame, limit: int | None = None) -> pd.DataFrame:
     """Picks the best ideas from compute_active_weights' output, ranked by delta (row order = rank),
     leaving out companies of another region than the ETF's (compute_active_weights' other_region)
-    and those with no listing on a screened exchange (unscreened)."""
+    those with no listing on a screened exchange (unscreened) and those whose share count is
+    unconfirmed (unconfirmed)."""
     excluded = pd.Series(False, index=weights.index)
-    for col in ("other_region", "unscreened"):
+    for col in ("other_region", "unscreened", "unconfirmed"):
         if col in weights:
             excluded |= weights[col].astype(bool)
     eligible = weights[~excluded]
@@ -432,6 +439,8 @@ def build_analysis_rows(
             note = 'other_region'
         elif r.get("unscreened"):
             note = 'unscreened'
+        elif r.get("unconfirmed"):
+            note = 'unconfirmed'
         elif r["delta"] <= 0:
             note = 'delta<=0'
         elif r["delta"] > config.BestIdeas.HOLDING_DELTA_LIMIT_DROP_OFF:

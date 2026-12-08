@@ -56,10 +56,12 @@ BEGIN
 		public.provider_etf_holding,
 		public.screener_company,
 		public.screener_listing,
+		public.screener_share_check,
 		public.sec_active_etf,
 		public.sec_etf_classification,
 		public.sec_ncen_filing,
 		public.sec_nontransparent_filing,
+		public.sec_share_count,
 		public.ticker,
 		public.ticker_value,
 		public.universe_etf,
@@ -721,6 +723,26 @@ CREATE TABLE public.screener_listing (
 ALTER TABLE public.screener_listing OWNER TO admin;
 
 --
+-- Name: screener_share_check; Type: TABLE; Schema: public; Owner: admin
+--
+
+CREATE TABLE public.screener_share_check (
+    screen_date date NOT NULL,
+    ticker_id integer NOT NULL,
+    created_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
+    updated_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
+    quote_cap double precision NOT NULL,
+    stored_cap double precision NOT NULL,
+    decided_by text,
+    verified_shares double precision,
+    CONSTRAINT screener_share_check_pkey PRIMARY KEY (screen_date, ticker_id),
+    CONSTRAINT fk_screener_share_check_ticker_id FOREIGN KEY (ticker_id) REFERENCES public.ticker(id) ON UPDATE CASCADE ON DELETE CASCADE
+);
+
+
+ALTER TABLE public.screener_share_check OWNER TO admin;
+
+--
 -- Name: sec_active_etf; Type: TABLE; Schema: public; Owner: admin
 --
 
@@ -786,6 +808,29 @@ CREATE TABLE public.sec_nontransparent_filing (
 ALTER TABLE public.sec_nontransparent_filing OWNER TO admin;
 
 CREATE INDEX idx_sec_nontransparent_filing_series_id ON public.sec_nontransparent_filing USING btree (series_id);
+
+
+--
+-- Name: sec_share_count; Type: TABLE; Schema: public; Owner: admin
+--
+
+CREATE TABLE public.sec_share_count (
+    cik text NOT NULL,
+    accession_number text NOT NULL,
+    created_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
+    updated_at timestamp without time zone DEFAULT (now() AT TIME ZONE 'utc'::text) NOT NULL,
+    form_type text NOT NULL,
+    filing_date date NOT NULL,
+    as_of_date date,
+    shares double precision NOT NULL,
+    classes integer NOT NULL,
+    CONSTRAINT sec_share_count_pkey PRIMARY KEY (cik, accession_number)
+);
+
+
+ALTER TABLE public.sec_share_count OWNER TO admin;
+
+CREATE INDEX idx_sec_share_count_cik_filing_date ON public.sec_share_count USING btree (cik, filing_date);
 
 --
 -- Name: sec_etf_classification; Type: TABLE; Schema: public; Owner: admin
