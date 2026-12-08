@@ -602,7 +602,9 @@ def run(as_of_date: date | None = None, store: bool = True) -> RunStats:
     Without `store` (the eve-of-generation check, modules/cron/pre_generation.py) nothing is stored:
     the best ideas are computed against the latest stored benchmarks for their data alerts only.
     """
-    process_name = ('best_ideas_generator' if as_of_date is None else 'sim_best_ideas_gen') + ('' if store else '_dry_run')
+    # batch_run.process is varchar(20)
+    process_name = ('best_ideas_generator' if as_of_date is None else 'sim_best_ideas_gen') if store \
+        else ('best_ideas_dry_run' if as_of_date is None else 'sim_best_ideas_dry')
     log_prefix = ('' if as_of_date is None else f'[sim {as_of_date}] ') + ('' if store else '[dry run] ')
     try:
         batch_run_id = batch_run.insert(batch_run.BatchRun(process=process_name, activation='auto'))
