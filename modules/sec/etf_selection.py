@@ -83,7 +83,13 @@ the current SEC list, its profile still finds it an equity fund, and:
      diversified thematic fund (AI enablers, disrupters, megatrends) can pass every holdings test -
      its sectors within rule 5, most of it in the benchmark - yet its overweights are its theme's,
      not a manager's picks within the market. Sector words are left to rule 5, which the holdings
-     decide; "AI-Enhanced" / "AI-Powered" name a method (QRAFT), not a theme;
+     decide; "AI-Enhanced" / "AI-Powered" name a method (QRAFT), not a theme. Nor does its FMP
+     description say it invests in themes or trends (describes_theme: "thematic", "theme(s)",
+     "megatrends", transformative / secular / structural / long-term / powerful / macro trends):
+     a thematic fund whose name doesn't say so (Grizzle Growth's "growth themes", Gerber
+     Kawasaki's "thematic macro opportunities", Dana Unconstrained's "transformative trends").
+     Bare "trends" is research wording ("macroeconomic trends", "price trends"). Unlike rule 10,
+     a paraphrase errs toward exclusion here, accepted (Tema Durable Quality's "thematic universe");
  15. its assets under management (provider_etf.aum, FMP's, refreshed by the monthly profile) are at
      least config.EtfSelection.MIN_AUM_ENTRY to become active, config.EtfSelection.MIN_AUM_STAY to stay
      (aum - aum_level; a band, as rule 8's, so a fund near the line doesn't drop in and out). One
@@ -148,6 +154,12 @@ _THEME = re.compile(
     r'|\bmetaverse\b|\bnext ?gen\b|\bnextg\b|\bnext generation\b|\binnovat|\bdisrupt|\btransform|\bmegatrends?\b'
     r'|\bthematic\b|\bsupercycle\b|\belectrification\b|\bconsumer\b|\bconsumption\b|\bpolicy\b|\bmonopoly\b'
     r'|\bcongressional\b|\bdemocratic\b|\brepublicans?\b|\bgod bless america\b', re.IGNORECASE)
+# A fund's FMP description saying it invests in themes or trends (rule 14): "thematic", "theme(s)",
+# "megatrends", or trends qualified as transformative / secular / structural / long-term / powerful /
+# macro. Bare "trends" is research wording ("macroeconomic trends", "price trends"), not a theme.
+_THEME_DESCRIPTION = re.compile(
+    r'\bthematic\b|\bthemes?\b|\bmegatrends?\b'
+    r'|\b(?:transformative|secular|structural|long-term|powerful|macro)\s+(?:growth\s+)?trends?\b', re.IGNORECASE)
 # Equal weighting in a fund's name or description (rule 12): "Equal Weight", "equal-weighted",
 # "equally weighted", "equal weighting", "equal weights its holdings".
 _EQUAL_WEIGHT = re.compile(r'\bequal(?:ly)?[- ]weight(?:s|ed|ing)?\b', re.IGNORECASE)
@@ -169,6 +181,11 @@ def names_theme(name: str | None, provider_name: str | None = None) -> bool:
     if provider_name and provider_name.strip():
         rest = re.sub(re.escape(provider_name.strip()), ' ', rest, flags=re.IGNORECASE)
     return bool(_THEME.search(rest))
+
+
+def describes_theme(description: str | None) -> bool:
+    """Whether a fund's FMP description says it invests in themes or trends (rule 14)."""
+    return bool(_THEME_DESCRIPTION.search(description or ''))
 
 
 def says_equal_weight(name: str | None, description: str | None) -> bool:
@@ -259,7 +276,7 @@ def failed_rules(etf: ProviderEtf, current_series: set[str], latest: date | None
         failed.append('equity')
     if names_index(etf.name, provider_name):
         failed.append('index')
-    if names_theme(etf.name, provider_name):
+    if names_theme(etf.name, provider_name) or describes_theme(etf.description):
         failed.append('thematic')
     if non_transparent:
         failed.append('transparent')
