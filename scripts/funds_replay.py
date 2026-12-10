@@ -48,12 +48,19 @@ def screen_dates(days: list[date]) -> list[date]:
     return sorted(d for d in dates if d is not None)
 
 
+def ideas_look_back(funds: list) -> int:
+    """Days before the first generation day whose best ideas a fund could read: the holdings'
+    age limit, or a fund's longer look-back."""
+    return max(config.BestIdeas.LOOK_BACK_WINDOW,
+               *(model_fund.getStrategyFromJson(f.strategy).recalc_frequency_days for f in funds))
+
+
 def confirm(funds: list, days: list[date], screens: list[date]) -> bool:
     print(f"\nEnvironment: {ENVIRONMENT}")
     print(f"Generation days: {', '.join(str(d) for d in days)}")
     if REBUILD_BENCHMARKS:
         print(f"Screens rebuilt (companies + benchmarks): {', '.join(str(d) for d in screens)}")
-    print(f"Best ideas deleted and regenerated from: {days[0] - timedelta(days=config.BestIdeas.LOOK_BACK_WINDOW)}")
+    print(f"Best ideas deleted and regenerated from: {days[0] - timedelta(days=ideas_look_back(funds))}")
     print("Active funds erased and replayed:")
     for f in funds:
         print(f"  {f.id}: {f.name}")
@@ -95,7 +102,7 @@ def main() -> None:
         fund_holding.delete_all_for_fund(f.id)
         fund_holding_change.delete_all_for_fund(f.id)
         fund_analysis.delete_all_for_fund(f.id)
-    deleted = best_idea.delete_from(days[0] - timedelta(days=config.BestIdeas.LOOK_BACK_WINDOW))
+    deleted = best_idea.delete_from(days[0] - timedelta(days=ideas_look_back(funds)))
     log.record_status(f"[funds_replay] Erased {len(funds)} funds' history and {deleted} best ideas.")
 
     # 3. The generation days: best ideas for every active ETF, then every active fund.

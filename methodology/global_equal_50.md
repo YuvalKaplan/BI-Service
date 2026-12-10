@@ -108,7 +108,7 @@ Each equity fund is profiled from its holdings against our company data and the 
 
 ### Selection rules
 
-A profiled equity fund is one of the fund's managers (**active**) when it passes every rule. The rules keep out funds whose overweights would reflect a mandate rather than stock selection within a broad large-cap market: derivative strategies, funds that follow an index, equal-weighted funds, funds that don't publish their holdings daily, sector and thematic funds, single-country funds, very small funds, and funds investing mostly outside large caps. They are applied every time holdings are read, so a manager that drifts out of its mandate drops out on its own and returns when it comes back – except one that has used derivatives:
+A profiled equity fund is one of the fund's managers (**active**) when it passes every rule. The rules keep out funds whose overweights would reflect a mandate rather than stock selection within a broad large-cap market: derivative strategies, funds that follow an index, equal-weighted funds, funds that don't publish their holdings daily, sector and thematic funds, single-country funds, very small funds, and funds investing mostly outside large caps. They are applied every time holdings are read, so a manager that drifts out of its mandate drops out on its own and returns when it comes back – except one that has used derivatives, which never returns, and one whose holdings stopped updating, which has to update regularly for 30 days first:
 
 | Rule | Passes when | Why |
 |------|-------------|-----|
@@ -124,14 +124,15 @@ A profiled equity fund is one of the fund's managers (**active**) when it passes
 | Top country | ≤ 50% of an international fund, or of a global fund's international holdings | Single-country funds (Japan, India, China, Korea – 80–100% in one country) – same reason. Half rather than a third: a diversified emerging-markets fund holds 25–45% in Taiwan or China, as the emerging benchmark does. |
 | Benchmark coverage | ≥ 70% of the fund's stock weight in large-cap companies of its own region ([§6](#6-large-cap-and-the-reference-benchmarks)) to enter; ≥ 65% to stay – a global fund in each region | Holdings outside large cap have no benchmark weight, so they would all count as overweights. |
 | Equal weighting | Not an equal-weighted fund: the fund says it weights its holdings equally (in its name or description) **and** its holdings are flat – its 90th-percentile position under **2×** its 10th-percentile one | An equal-weighted fund's weights come from its method, not the manager's view of each stock: its overweights would simply be its smallest companies. Both signals are needed – descriptions can be wrong, and many concentrated managers size their picks alike by choice. |
-| Holdings freshness | Latest holdings ≤ 14 days old | Ideas must be current. |
+| Holdings freshness | Latest holdings ≤ 7 days old | Ideas must be current. |
+| Holdings updates | The holdings really change: excluded once the fund's files have been identical – every position's shares and market value – for **10 days**; back after **30 days** of regular updates | The data vendor can re-date a file daily without updating it, so its ideas would be weeks or months old. The wait keeps out a fund that only updates monthly or quarterly. |
 | Duplicate | Only one row per fund | A fund moved to a new trust is briefly listed twice under one ticker; it must count once. |
 
 Anything unknown fails its rule; the sector, coverage, global stock-count and equal-weighting rules are measured on the fund's holdings, so a new fund waits for its first holdings. A fund enters the coverage rule at 70% and stays while at 65%, so a manager near the line doesn't drop in and out. Funds are judged by what they hold, never by their name – except a fund named after an index, which follows it, an equal-weighted fund, which says so and whose holdings show it, and a non-transparent fund, whose prospectus says so – and the levels are round numbers rather than ones fitted to the funds of the day. US managers supply the fund's US ideas, international managers its international ideas, and global managers both – each region's from its holdings in that region.
 
 ## 4. Holdings
 
-**Frequency and dating.** Holdings are read from FMP every weekday run. FMP refreshes most funds every trading day, some a few times a week or weekly; each holding set is stored under FMP's own date. FMP publishes a day's file during that day's US session, after the early-morning run, so each run uses the previous day's file, which reflects the fund's positions one to two trading days earlier. A fund's holdings are used for up to 14 days.
+**Frequency and dating.** Holdings are read from FMP every weekday run. FMP refreshes most funds every trading day, some a few times a week or weekly; each holding set is stored under FMP's own date. FMP publishes a day's file during that day's US session, after the early-morning run, so each run uses the previous day's file, which reflects the fund's positions one to two trading days earlier. A fund's holdings are used for up to 7 days, and only while the files' contents, not just their dates, keep changing.
 
 **Identifying each line.** Every holding line is matched to a company:
 
@@ -260,7 +261,7 @@ A company none of these decide, such as one in a frontier market like Kazakhstan
 
 For every active ETF, each week:
 
-**Inputs.** The ETF's latest holdings (≤ 14 days old), each company's market cap on the holdings date (± 5 days). An ETF where fewer than **90%** of the holdings have a validated market cap is skipped for the week – a partial picture would distort every weight.
+**Inputs.** The ETF's latest holdings (≤ 7 days old), each company's market cap on the holdings date (± 5 days). An ETF where fewer than **90%** of the holdings have a validated market cap is skipped for the week – a partial picture would distort every weight.
 
 **Active weight.** For each company the ETF holds, two weights are compared:
 
@@ -455,7 +456,7 @@ Alerts are raised only on companies that could enter or leave a model portfolio 
 **Limitations**
 
 - **Turnover is high.** Every holding that fails the two-week average is sold, and many return later, so a large share of the holdings changes each year, and the trading cost that comes with it ([§10](#10-maintaining-the-model-portfolio)). Each part fills only its own free positions, so the split stays exact; a part can only fall below its target when it runs short of eligible ideas.
-- **Holdings lag.** Active ETFs publish their holdings daily and the data vendor carries most of them daily, but a day or two behind the fund's own file, and the recalculation runs before that day's file arrives: the positions used are typically one to two trading days old, and up to two weeks old for the funds the vendor refreshes less often.
+- **Holdings lag.** Active ETFs publish their holdings daily and the data vendor carries most of them daily, but a day or two behind the fund's own file, and the recalculation runs before that day's file arrives: the positions used are typically one to two trading days old, and up to a week old when the vendor is late with a fund.
 - **New funds join late.** A fund appears on the active list only after its trust's first N-CEN filing after launch (up to a year), and the list is refreshed monthly.
 - **Active ETFs only.** Mutual funds and separately managed accounts, which hold most active assets, are not covered; the manager population is younger and skewed toward sponsors that have launched ETFs, and international managers are fewer than US ones.
 - **One firm, several managers.** Funds from the same firm – a global, a US and an international fund drawing on one research team – each count as a manager, so a firm with several qualifying funds has several voices.
@@ -510,7 +511,8 @@ Alerts are raised only on companies that could enter or leave a model portfolio 
 | Top country | ≤ 50% of an international fund, or of a global fund's international holdings |
 | Benchmark coverage | ≥ 70% to enter / ≥ 65% to stay (global: in each region) |
 | Equal weighting | Excluded when the fund says it weights equally and its 90th-percentile position is under 2× its 10th-percentile one |
-| Holdings freshness | Latest holdings ≤ 14 days old |
+| Holdings freshness | Latest holdings ≤ 7 days old |
+| Holdings updates | Excluded when the files stay identical for 10 days; returns after 30 days of regular updates |
 | Holding-line price check (lines listed by name only, or named unlike the matched company) | Within 1.5× of the latest price of one of the company's listings |
 
 ### Company data and large cap
