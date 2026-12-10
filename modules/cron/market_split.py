@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from psycopg.errors import Error
 from modules.core.db import db_pool_instance
+from modules.cron.schedule import quarter
 from modules.object import benchmark, benchmark_split
 from modules.object.benchmark_split import BenchmarkSplit, REGION, STYLE, MARKET, SPLIT_TYPES
 from modules.ticker import company
@@ -38,10 +39,6 @@ class MarketSplitStats:
     splits: dict[str, list[BenchmarkSplit]] = field(default_factory=dict)
     recalculated: list[str] = field(default_factory=list)
     notices: list[str] = field(default_factory=list)
-
-
-def quarter(d: date) -> tuple[int, int]:
-    return d.year, (d.month - 1) // 3 + 1
 
 
 def _float_totals(benchmark_ids: list[int], holding_date: date) -> dict[int, tuple[int, float]]:

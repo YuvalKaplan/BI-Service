@@ -280,9 +280,10 @@ def last_completed() -> datetime | None:
     return max((r.completed_at for r in batch_run.fetch_by_type(BATCH_PROCESS, 'auto') if r.completed_at), default=None)
 
 
-def reminder(as_of: date | None = None) -> str:
+def reminder(as_of: date | None = None, next_pool: date | None = None) -> str:
     """The monthly reminder email (service_cron.py on config.Schedule.SEC_LIST_REMINDER_DAY): the SEC
-    blocks the hosted cron's IP, so the list is updated by hand from a machine EDGAR accepts."""
+    blocks the hosted cron's IP, so the list is updated by hand from a machine EDGAR accepts.
+    next_pool: the next generation day that takes new ETFs in (etf_selection.next_pool)."""
     today = as_of or date.today()
     try:
         last = last_completed()
@@ -294,6 +295,7 @@ def reminder(as_of: date | None = None) -> str:
         "- The SEC blocks the Render hosted cron's IP, so for now we manually activate this from our local desktop.",
         f"- From the project root on your machine: {UPDATE_COMMAND}",
         "- It reads the filings not read yet, finds the non-transparent ETFs' prospectuses, profiles the funds due on FMP and applies the selection rules",
+        *([f"- New ETFs join only quarterly, next at the {next_pool:%a} {next_pool} recalculation: to be in it, this has to run before that morning's cron (better before the previous morning's, so the pre-generation check covers them)"] if next_pool else []),
         last_line,
     ])
 

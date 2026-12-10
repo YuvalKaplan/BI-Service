@@ -336,7 +336,7 @@ def run(as_of: date | None = None, retry_unresolved: bool | None = None) -> Down
             log.record_status(summary(stats))
             raise Exception(f"{len(stats.failed)} of {len(targets)} ETF holdings downloads failed - first: {stats.failed[0]}")
         provider_etf.mark_contracts(stats.contracts)
-        stats.selection = etf_selection.run(today)
+        stats.selection = etf_selection.run(today, admit=True)
         log.record_status(summary(stats))
         batch_run.update_completed_at(batch_run_id)
         return stats

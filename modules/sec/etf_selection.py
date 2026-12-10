@@ -104,7 +104,18 @@ the current SEC list, its profile still finds it an equity fund, and:
      files dated config.EtfSelection.UNCHANGED_DAYS apart are identical. One new file doesn't bring
      it back - it may be a quarterly or monthly update: it has to update regularly for
      config.EtfSelection.UNCHANGED_RETURN_DAYS from the first file that differs, without another
-     such stretch. A fund that doesn't trade isn't unchanged: its market values move.
+     such stretch. A fund that doesn't trade isn't unchanged: its market values move;
+ 17. it is in the quarter's pool (quarterly). New funds join only at the first generation of a calendar
+     quarter, when the market split is recalculated and every position goes back to its target
+     (an investor's suggestion, Dec 2026): in between, the funds' changes come from their managers'
+     convictions, not from a new set of managers. The pool is set by the holdings download's selection
+     (run(admit=True)) on the eve of that generation - so the pre-generation check previews the new
+     funds - and again on the day itself (pool_opening): every ETF passing the other rules, and a
+     pool member whose feed is merely late that day (rule 9). provider_etf.admitted_on is the
+     generation day of the latest pool an ETF was in; the pool is those carrying the latest one.
+     Between quarters a member failing a rule is out at once and back once it passes; an ETF outside
+     the pool that passes the rest waits, inactive (or pending before its first download), still
+     downloaded.
 A fund that moved to another trust is on the list twice under one ticker until its old series
 drops off (BRIF, TGLR): only the one with the latest filing can be active - the other fails
 'duplicate' (they'd download the same holdings and count twice in the funds).
@@ -112,8 +123,9 @@ Otherwise it's inactive - except a fund that passes everything but has no holdin
 which stays pending until its first download (the holdings rules - sector, coverage, parts,
 equal weight, unchanged - wait for it). The holdings download (modules/cron/etf_downloader.py) fetches the
 active and pending funds, and those failing only the rules its holdings decide (HOLDINGS_RULES:
-freshness, unchanged, sector, coverage, parts, equal weight - download_targets), so a fund comes back
-as soon as FMP refreshes it or its holdings change (an unchanged one after rule 16's wait).
+freshness, unchanged, sector, coverage, parts, equal weight - download_targets) or waiting for the
+next pool, so a pool member comes back as soon as FMP refreshes it or its holdings change (an
+unchanged one after rule 16's wait).
 
 run() follows every profile run (the monthly SEC list update, by hand) and holdings download (the
 daily run days). It also sets each ETF's benchmark_id - its region's enabled large-cap blend /
@@ -130,6 +142,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from modules import config
+from modules.cron import schedule
 from modules.object import benchmark, provider, provider_etf, provider_etf_holding, sec_active_etf
 from modules.object.provider_etf import ProviderEtf, ACTIVE, INACTIVE, PENDING
 from modules.sec import ncen, prospectus
@@ -138,8 +151,9 @@ from modules.ticker import company, index_funds
 
 EQUITY = 'equity'   # the profile's strategy for an actively managed equity fund (etf_profile.classify)
 RULES = ('sec', 'duplicate', 'equity', 'index', 'thematic', 'transparent', 'contracts', 'region', 'cap', 'aum', 'holdings', 'parts', 'sector',
-         'country', 'coverage', 'equal_weight', 'unchanged', 'fresh')
+         'country', 'coverage', 'equal_weight', 'unchanged', 'fresh', 'quarterly')
 HOLDINGS_RULES = {'fresh', 'unchanged', 'sector', 'coverage', 'parts', 'equal_weight'}    # decided by the stored holdings: checked again on each download
+QUARTERLY = 'quarterly'     # rule 17: not in the current quarterly pool
 
 _MONTH = r'(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)'
 _DATE = r'(?:\b\d{1,2}/\d{1,2}/\d{2,4}\b|\b' + _MONTH + r'\d{2}\b)'
@@ -246,6 +260,7 @@ class Evaluated:
     status: str
     benchmark_id: int | None
     measures: HoldingsMeasures = field(default_factory=HoldingsMeasures)
+    admitted_on: date | None = None     # the latest quarterly pool it is (or was) in
 
 
 @dataclass
@@ -255,6 +270,9 @@ class SelectionStats:
     activated: list[str] = field(default_factory=list)
     deactivated: list[str] = field(default_factory=list)         # "TICKER (rules)"
     changed: int = 0
+    pool_set: date | None = None                                 # the generation this run set the quarterly pool for
+    joined: list[str] = field(default_factory=list)              # ... and the ETFs new to it
+    waiting: list[str] = field(default_factory=list)             # pass every other rule, wait for the next pool
 
 
 def coverage_level(etf: ProviderEtf) -> float:
@@ -368,10 +386,33 @@ def international_top_country(etf: ProviderEtf) -> float | None:
     return max(weights) / total if total > 0 else None
 
 
+def pool_date(etfs: list[ProviderEtf]) -> date | None:
+    """The generation day the current quarterly pool was set for (rule 17); None before the first."""
+    return max((e.admitted_on for e in etfs if e.admitted_on), default=None)
+
+
+def pool_opening(today: date, current: date | None) -> date | None:
+    """The generation day whose quarterly pool a run today sets (rule 17): the one it prepares (today's
+    or tomorrow's), when it is the first of its quarter since the current pool - or the current pool's
+    own, set on the eve and checked again on the day. None: the pool is closed."""
+    generation = schedule.upcoming_generation(today)
+    if generation is None or current is None or generation == current:
+        return generation
+    later = generation > current and schedule.generation_quarter(generation) != schedule.generation_quarter(current)
+    return generation if later else None
+
+
+def next_pool(as_of: date) -> date | None:
+    """The next generation day that takes new ETFs in, from as_of on (the SEC list reminder)."""
+    current = pool_date(provider_etf.fetch_all())
+    days = schedule.generation_days_between(as_of, as_of + timedelta(days=100))     # over a quarter
+    return next((d for d in days if pool_opening(d, current)), None)
+
+
 def status_for(failed: list[str], latest: date | None) -> str:
     if not failed:
         return ACTIVE
-    if failed == ['fresh'] and latest is None:
+    if latest is None and set(failed) <= {'fresh', QUARTERLY}:
         return PENDING      # passes everything it can before its first holdings download
     return INACTIVE
 
@@ -464,8 +505,9 @@ def _newest_by_ticker(etfs: list[ProviderEtf], filed: dict[str, date]) -> dict[s
     return {(e.ticker or '').upper(): e.id for e in ranked if e.ticker}   # the last - the newest - wins
 
 
-def evaluate(as_of: date | None = None) -> list[Evaluated]:
-    """Every provider ETF with the rules it fails and the status and benchmark they give it."""
+def evaluate(as_of: date | None = None, admit: bool = False) -> list[Evaluated]:
+    """Every provider ETF with the rules it fails and the status and benchmark they give it. admit:
+    the run may set the quarterly pool when it is due (rule 17)."""
     today = as_of or date.today()
     filed = {e.series_id: e.filing_date for e in sec_active_etf.fetch_current(ncen.filed_since(today))}
     non_transparent = prospectus.non_transparent_series(today)
@@ -475,6 +517,8 @@ def evaluate(as_of: date | None = None) -> list[Evaluated]:
     etfs = provider_etf.fetch_all()
     providers = {p.id: p.name for p in provider.fetch_by_ids(sorted({e.provider_id for e in etfs if e.provider_id}))}
     newest = _newest_by_ticker(etfs, filed)
+    current_pool = pool_date(etfs)
+    opening = pool_opening(today, current_pool) if admit else None
     out = []
     for etf in etfs:
         latest = latest_dates.get(etf.id) if etf.id is not None else None
@@ -482,14 +526,22 @@ def evaluate(as_of: date | None = None) -> list[Evaluated]:
         superseded = bool(etf.ticker) and newest.get((etf.ticker or '').upper()) != etf.id
         failed = failed_rules(etf, set(filed), latest, today, superseded, m, providers.get(etf.provider_id),
                               etf.sec_series_id in non_transparent)
+        member = current_pool is None or etf.admitted_on == current_pool     # no pool yet: nobody waits for one
+        admitted_on = etf.admitted_on
+        if opening is not None:
+            if not failed or (member and latest is not None and failed == ['fresh']):
+                admitted_on = opening
+        elif not member:
+            failed.append(QUARTERLY)
         out.append(Evaluated(etf=etf, failed=failed, latest=latest, status=status_for(failed, latest),
-                             benchmark_id=benchmarks.get(etf.region or ''), measures=m))
+                             benchmark_id=benchmarks.get(etf.region or ''), measures=m, admitted_on=admitted_on))
     return out
 
 
 def download_targets(as_of: date | None = None) -> list[Evaluated]:
-    """The ETFs whose holdings are downloaded: those failing only rules their holdings decide."""
-    return [e for e in evaluate(as_of) if set(e.failed) <= HOLDINGS_RULES and e.etf.ticker]
+    """The ETFs whose holdings are downloaded: those failing only rules their holdings decide, in the
+    quarterly pool or waiting for the next."""
+    return [e for e in evaluate(as_of) if set(e.failed) <= HOLDINGS_RULES | {QUARTERLY} and e.etf.ticker]
 
 
 def _same(a: float | None, b: float | None) -> bool:
@@ -500,28 +552,36 @@ def _changed(e: Evaluated) -> bool:
     etf, m = e.etf, e.measures
     return (e.status != etf.status or e.benchmark_id != etf.benchmark_id or m.excess_sector != etf.excess_sector
             or not _same(m.sector_excess, etf.sector_excess) or not _same(m.benchmark_coverage, etf.benchmark_coverage)
-            or not _same(m.weight_spread, etf.weight_spread))
+            or not _same(m.weight_spread, etf.weight_spread) or e.admitted_on != etf.admitted_on)
 
 
-def run(as_of: date | None = None) -> SelectionStats:
-    """Applies the rules to every provider ETF and writes the statuses, benchmarks and holdings
-    measures that changed."""
+def run(as_of: date | None = None, admit: bool = False) -> SelectionStats:
+    """Applies the rules to every provider ETF and writes the statuses, benchmarks, holdings measures
+    and pool dates that changed. admit: sets the quarterly pool when it is due (rule 17) - the holdings
+    download's run only, which has the new funds' holdings."""
     today = as_of or date.today()
     stats = SelectionStats(as_of=today)
     changes: list[provider_etf.SelectionUpdate] = []
-    for e in evaluate(today):
+    evaluated = evaluate(today, admit)
+    current_pool = pool_date([e.etf for e in evaluated])
+    stats.pool_set = pool_opening(today, current_pool) if admit else None
+    for e in evaluated:
         stats.by_status[e.status] += 1
+        label = e.etf.ticker or e.etf.name or str(e.etf.id)
+        if e.failed == [QUARTERLY]:
+            stats.waiting.append(label)
+        if stats.pool_set and e.admitted_on == stats.pool_set and e.etf.admitted_on != current_pool:
+            stats.joined.append(label)
         if e.etf.id is None or not _changed(e):
             continue
         m = e.measures
         changes.append(provider_etf.SelectionUpdate(
             id=e.etf.id, status=e.status, benchmark_id=e.benchmark_id, sector_excess=m.sector_excess,
             excess_sector=m.excess_sector, benchmark_coverage=m.benchmark_coverage,
-            weight_spread=m.weight_spread))
+            weight_spread=m.weight_spread, admitted_on=e.admitted_on))
         if e.status == e.etf.status:
             continue
         stats.changed += 1
-        label = e.etf.ticker or e.etf.name or str(e.etf.id)
         if e.status == ACTIVE:
             stats.activated.append(label)
         elif e.etf.status == ACTIVE:
@@ -540,6 +600,10 @@ def summary(stats: SelectionStats) -> str:
         f"- {stats.by_status[INACTIVE]} inactive",
         f"- {stats.changed} changed status",
     ]
+    if stats.pool_set:
+        lines.append(f"- Quarterly pool set for the {stats.pool_set} recalculation, {len(stats.joined)} new: {', '.join(sorted(stats.joined)) or 'none'}")
+    if stats.waiting:
+        lines.append(f"- Waiting for the next quarterly pool ({len(stats.waiting)}): {', '.join(sorted(stats.waiting))}")
     if stats.activated:
         lines.append(f"- Activated ({len(stats.activated)}): {', '.join(sorted(stats.activated))}")
     if stats.deactivated:

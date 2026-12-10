@@ -102,6 +102,21 @@ def is_generation_eve(d: date) -> bool:
     return is_generation_day(d + timedelta(days=1))
 
 
+def upcoming_generation(d: date) -> date | None:
+    """The generation day a run on d prepares: d itself, or the next day on a generation eve."""
+    return next((g for g in (d, d + timedelta(days=1)) if is_generation_day(g)), None)
+
+
+def quarter(d: date) -> tuple[int, int]:
+    return d.year, (d.month - 1) // 3 + 1
+
+
+def generation_quarter(generation: date) -> tuple[int, int]:
+    """The calendar quarter a generation belongs to: its close's, as the market split's - the first
+    generation of a quarter sets the ETF pool (etf_selection) and the split (market_split) together."""
+    return quarter(market_day(generation))
+
+
 def generation_days_between(start: date, end: date) -> list[date]:
     """Every generation day in [start, end] (the sim), with the holidays read once for the range."""
     first = week_start(start)
