@@ -50,7 +50,7 @@ def fetch_valid_ticker_ids_in_recent_holdings(look_back_days: int) -> List[int]:
                         SELECT peh.provider_etf_id, MAX(peh.holding_date) AS holding_date
                         FROM provider_etf_holding AS peh
                         JOIN provider_etf AS pe ON pe.id = peh.provider_etf_id AND pe.status = 'active'
-                        WHERE peh.holding_date > NOW() - (%s * INTERVAL '1 day')
+                        WHERE peh.holding_date >= CURRENT_DATE - (%s * INTERVAL '1 day')
                         GROUP BY peh.provider_etf_id
                     )
                     SELECT DISTINCT peh.ticker_id
@@ -100,16 +100,17 @@ def fetch_valid_holdings_by_provider_etf_id(provider_etf_id: int, holding_date: 
 
 def fetch_latest_holdings_for_etf(provider_etf_id: int, look_back_days: int, up_to_date: date | None = None,
                                   before: date | None = None) -> List[ProviderEtfHolding]:
-    """The ETF's lines on its latest holding date within look_back_days: of now (neither date
+    """The ETF's lines on its latest holding date within look_back_days (inclusive, as the
+    selection's freshness rule and the funds' look-back): of now (neither date
     given), on or before up_to_date, or - before - dated before that day, as the cron's early
     run that day sees them (FMP publishes a day's file in the afternoon or evening UTC, so the
     morning run has the previous day's; the sim and the replay pass the generation day)."""
     if before is not None:
-        window, params = "holding_date < %s AND holding_date > %s - (%s * INTERVAL '1 day')", (before, before, look_back_days)
+        window, params = "holding_date < %s AND holding_date >= %s - (%s * INTERVAL '1 day')", (before, before, look_back_days)
     elif up_to_date is not None:
-        window, params = "holding_date <= %s AND holding_date > %s - (%s * INTERVAL '1 day')", (up_to_date, up_to_date, look_back_days)
+        window, params = "holding_date <= %s AND holding_date >= %s - (%s * INTERVAL '1 day')", (up_to_date, up_to_date, look_back_days)
     else:
-        window, params = "holding_date > NOW() - (%s * INTERVAL '1 day')", (look_back_days,)
+        window, params = "holding_date >= CURRENT_DATE - (%s * INTERVAL '1 day')", (look_back_days,)
     try:
         with db_pool_instance.get_connection() as conn:
             with conn.cursor(row_factory=class_row(ProviderEtfHolding)) as cur:
@@ -226,6 +227,31 @@ def fetch_latest_dates() -> dict[int, date]:
                 return {row[0]: (row[1].date() if isinstance(row[1], datetime) else row[1]) for row in cur.fetchall()}
     except Error as e:
         raise Exception(f"Error fetching the provider ETFs' latest holdings dates: {e}")
+
+
+def fetch_contents(since: date, up_to: date) -> dict[int, list[tuple[date, str]]]:
+    """{provider_etf_id: [(holding_date, contents)]} of the files dated since..up_to, oldest first.
+    contents is a hash of every line's shares and market value: equal for two dates when FMP only
+    re-dated the file - the selection's unchanged rule. A file with new prices alone differs (a
+    fund that didn't trade)."""
+    try:
+        with db_pool_instance.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT provider_etf_id, holding_date,
+                           md5(string_agg(COALESCE(shares, 0)::text || ':' || COALESCE(market_value, 0)::text, '|'
+                                          ORDER BY COALESCE(shares, 0), COALESCE(market_value, 0)))
+                    FROM provider_etf_holding
+                    WHERE holding_date >= %s AND holding_date <= %s
+                    GROUP BY provider_etf_id, holding_date
+                    ORDER BY provider_etf_id, holding_date;
+                """, (since, up_to))
+                out: dict[int, list[tuple[date, str]]] = {}
+                for etf_id, day, contents in cur.fetchall():
+                    out.setdefault(etf_id, []).append((day.date() if isinstance(day, datetime) else day, contents))
+                return out
+    except Error as e:
+        raise Exception(f"Error comparing the provider ETFs' stored holdings: {e}")
 
 
 def fetch_latest_company_weights() -> list[tuple[int, str | None, int, float, str | None, str | None]]:

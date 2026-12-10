@@ -48,10 +48,11 @@ the current SEC list, its profile still finds it an equity fund, and:
      while active, needs the entry level. Measured on the fund's latest stored holdings, every
      company through its current master; a Global fund each part against its region's blend, the
      lower of the two stored;
-  9. its latest stored holdings (provider_etf_holding) are at most config.EtfSelection.MAX_HOLDINGS_AGE_DAYS old. FMP
-     refreshes most funds' holdings weekly (dated Sunday), some on other weekdays; two weeks
-     covers the longest fund look-back (recalc_frequency_days, at most 14), so every active ETF
-     can feed every fund. Best ideas and the valuation pass look back as far;
+  9. its latest stored holdings (provider_etf_holding) are at most config.EtfSelection.MAX_HOLDINGS_AGE_DAYS old
+     (fresh). FMP refreshes nearly every fund each trading day: on a generation day 97% of the
+     files are at most 2 days old, and most that pass a week are feeds that stalled (Oct - Dec 2026).
+     Not tighter: FMP is sometimes 4-5 days late with a whole fund family. Best ideas and the
+     valuation pass look back as far;
  10. its name carries no index provider's brand (index - names_index: Dow Jones, S&P, MSCI, FTSE,
      Russell, STOXX, Nasdaq, ... or the word "index"), the provider's own name left out first
      ("Russell Investments" is a manager, its "Russell Investments Russell 1000 Index ETF" would
@@ -96,16 +97,23 @@ the current SEC list, its profile still finds it an equity fund, and:
      level for every region, not a percentile per group: same-size funds are treated alike, and the
      line doesn't move with the other funds. Every ETF's best ideas count alike, so a small,
      concentrated fund's top positions (one stock at 8-15%) score as much as a large manager's.
-     Not the N-CEN's net assets: a fiscal-year average, up to a year old.
+     Not the N-CEN's net assets: a fiscal-year average, up to a year old;
+ 16. its holdings really update (unchanged - is_unchanged): FMP re-dates some funds' files daily with
+     the same contents - every line's shares and market value identical - which rule 9 can't see
+     (EQTY from September 2026, AMOM from November; rule 13's funds do it by design). Out once
+     files dated config.EtfSelection.UNCHANGED_DAYS apart are identical. One new file doesn't bring
+     it back - it may be a quarterly or monthly update: it has to update regularly for
+     config.EtfSelection.UNCHANGED_RETURN_DAYS from the first file that differs, without another
+     such stretch. A fund that doesn't trade isn't unchanged: its market values move.
 A fund that moved to another trust is on the list twice under one ticker until its old series
 drops off (BRIF, TGLR): only the one with the latest filing can be active - the other fails
 'duplicate' (they'd download the same holdings and count twice in the funds).
 Otherwise it's inactive - except a fund that passes everything but has no holdings stored yet,
 which stays pending until its first download (the holdings rules - sector, coverage, parts,
-equal weight - wait for it). The holdings download (modules/cron/etf_downloader.py) fetches the
+equal weight, unchanged - wait for it). The holdings download (modules/cron/etf_downloader.py) fetches the
 active and pending funds, and those failing only the rules its holdings decide (HOLDINGS_RULES:
-freshness, sector, coverage, parts, equal weight - download_targets), so a fund comes back as soon
-as FMP refreshes it or its holdings change.
+freshness, unchanged, sector, coverage, parts, equal weight - download_targets), so a fund comes back
+as soon as FMP refreshes it or its holdings change (an unchanged one after rule 16's wait).
 
 run() follows every profile run (the monthly SEC list update, by hand) and holdings download (the
 daily run days). It also sets each ETF's benchmark_id - its region's enabled large-cap blend /
@@ -130,8 +138,8 @@ from modules.ticker import company, index_funds
 
 EQUITY = 'equity'   # the profile's strategy for an actively managed equity fund (etf_profile.classify)
 RULES = ('sec', 'duplicate', 'equity', 'index', 'thematic', 'transparent', 'contracts', 'region', 'cap', 'aum', 'holdings', 'parts', 'sector',
-         'country', 'coverage', 'equal_weight', 'fresh')
-HOLDINGS_RULES = {'fresh', 'sector', 'coverage', 'parts', 'equal_weight'}    # decided by the stored holdings: checked again on each download
+         'country', 'coverage', 'equal_weight', 'unchanged', 'fresh')
+HOLDINGS_RULES = {'fresh', 'unchanged', 'sector', 'coverage', 'parts', 'equal_weight'}    # decided by the stored holdings: checked again on each download
 
 _MONTH = r'(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)'
 _DATE = r'(?:\b\d{1,2}/\d{1,2}/\d{2,4}\b|\b' + _MONTH + r'\d{2}\b)'
@@ -220,13 +228,14 @@ def has_contract_lines(lines: list[dict]) -> bool:
 
 @dataclass
 class HoldingsMeasures:
-    """Rules 5, 8, 11 and 12 on an ETF's latest stored holdings."""
+    """Rules 5, 8, 11 and 12 on an ETF's latest stored holdings, rule 16 on its recent ones."""
     sector_excess: float | None = None        # its sector's weight most above that sector's reference weight
     excess_sector: str | None = None
     benchmark_coverage: float | None = None   # stock weight in its region's blend benchmark companies (a
                                               # Global ETF: the lower of its two parts')
     part_holdings: dict[str, int] = field(default_factory=dict)   # a Global ETF's companies per part
     weight_spread: float | None = None        # its 90th percentile company weight over its 10th (1 = equal)
+    unchanged: bool = False                   # its files were only re-dated (is_unchanged)
 
 
 @dataclass
@@ -308,9 +317,31 @@ def failed_rules(etf: ProviderEtf, current_series: set[str], latest: date | None
     if latest is not None and says_equal_weight(etf.name, etf.description) and (
             m.weight_spread is None or m.weight_spread < config.EtfSelection.MIN_WEIGHT_SPREAD):
         failed.append('equal_weight')
+    if m.unchanged:
+        failed.append('unchanged')
     if latest is None or latest < as_of - timedelta(days=config.EtfSelection.MAX_HOLDINGS_AGE_DAYS):
         failed.append('fresh')
     return failed
+
+
+def is_unchanged(files: list[tuple[date, str]], as_of: date) -> bool:
+    """Whether an ETF's holdings aren't really updated (rule 16). files: its stored (date, contents),
+    oldest first (provider_etf_holding.fetch_contents). True from a stretch of identical files
+    config.EtfSelection.UNCHANGED_DAYS long until config.EtfSelection.UNCHANGED_RETURN_DAYS after the
+    first file that differs. The wait starts at that file, not at the stretch's last one: a gap
+    in the files is no evidence of updates."""
+    start = None        # the current stretch's first file
+    changed = None      # the first file after the latest long stretch
+    long_stretch = False
+    previous = None
+    for day, contents in files:
+        if contents != previous:
+            if long_stretch:
+                changed = day
+            start, previous, long_stretch = day, contents, False
+        elif start is not None and (day - start).days >= config.EtfSelection.UNCHANGED_DAYS:
+            long_stretch = True
+    return long_stretch or (changed is not None and (as_of - changed).days < config.EtfSelection.UNCHANGED_RETURN_DAYS)
 
 
 def holdings_range(region: str | None) -> tuple[int, int] | None:
@@ -378,7 +409,8 @@ def sector_reference(weights: dict[int, dict[int, tuple[float, str | None]]], bl
 def holdings_measures(as_of: date) -> dict[int, HoldingsMeasures]:
     """{provider_etf_id: rules 5, 8, 11 and 12 on its latest stored holdings}: its resolved stock
     lines (positive weight) by company (current master) and sector (ours), against the benchmarks'
-    latest snapshots on or before as_of."""
+    latest snapshots on or before as_of; and rule 16 on its files of the last
+    config.EtfSelection.UNCHANGED_LOOK_BACK_DAYS."""
     blend_ids = benchmark_ids()
     bench = benchmark.fetch_latest_company_weights(as_of)
     reference = sector_reference(bench, blend_ids)
@@ -414,6 +446,9 @@ def holdings_measures(as_of: date) -> dict[int, HoldingsMeasures]:
             m.benchmark_coverage = None if any(c is None for c in coverages) else min(c for c in coverages if c is not None)
         else:
             m.benchmark_coverage = _coverage([(c, w) for c, w, _, _ in lines], blend_companies.get(regions[etf_id] or ''))
+    since = as_of - timedelta(days=config.EtfSelection.UNCHANGED_LOOK_BACK_DAYS)
+    for etf_id, files in provider_etf_holding.fetch_contents(since, as_of).items():
+        out.setdefault(etf_id, HoldingsMeasures()).unchanged = is_unchanged(files, as_of)
     return out
 
 

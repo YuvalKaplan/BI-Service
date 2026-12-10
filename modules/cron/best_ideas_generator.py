@@ -357,7 +357,7 @@ def get_benchmark_weights(
     id compute_active_weights looks it up by."""
     key = ('snapshot', benchmark_id)
     if key not in cache:
-        bm_holdings = benchmark.fetch_latest_holdings(benchmark_id, config.BestIdeas.LOOK_BACK_WINDOW, up_to_date=as_of_date)
+        bm_holdings = benchmark.fetch_latest_holdings(benchmark_id, config.BestIdeas.BENCHMARK_LOOK_BACK_DAYS, up_to_date=as_of_date)
         ids = [h.ticker_id for h in bm_holdings if h.ticker_id]
         master_of = {tid: mid for tid, (mid, _cap) in ticker.fetch_master_info_by_ids(ids).items() if mid}
         weights: dict[int, float] = {}

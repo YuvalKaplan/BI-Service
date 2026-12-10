@@ -131,7 +131,10 @@ class EtfSelection:
     MIN_COVERAGE_STAY = 0.65        # ... and to stay active
     MIN_AUM_ENTRY = 25e6            # assets under management (USD, FMP's, from the monthly profile) to become active...
     MIN_AUM_STAY = 20e6             # ... and to stay active
-    MAX_HOLDINGS_AGE_DAYS = 14      # an active ETF's latest holdings are at most this old
+    MAX_HOLDINGS_AGE_DAYS = 7       # an active ETF's latest holdings are at most this old
+    UNCHANGED_DAYS = 10             # files dated this many days apart with the same shares and values: not updated, only re-dated
+    UNCHANGED_RETURN_DAYS = 30      # ... and out until it has then updated regularly for this long (one quarterly update isn't enough)
+    UNCHANGED_LOOK_BACK_DAYS = 120  # stored files compared (over a quarter)
     ELN_MIN_LEVEL = 20.0            # a percentage before a date at or above this is an equity-linked note's level, not a coupon
     MIN_WEIGHT_SPREAD = 2.0         # a fund saying it equal-weights fails under this 90th / 10th percentile company weight
 
@@ -365,6 +368,7 @@ class BestIdeas:
     DAYS_NO_MARKET_CAP = 5      # a company's market cap is looked for this many days around the holdings date
     MIN_HOLDINGS_WITH_PRICES_PCT = 0.90   # share of an ETF's holdings that need a market cap for its best ideas
     LOOK_BACK_WINDOW = EtfSelection.MAX_HOLDINGS_AGE_DAYS  # an active ETF's holdings are never older
+    BENCHMARK_LOOK_BACK_DAYS = 14         # the benchmarks' latest snapshot: weekly, so a week old or more at the pre-generation check
     MAX_BEST_IDEAS_PER_FUND = 10          # best ideas per ETF (ranks 1 - 10)
     HOLDING_DELTA_LIMIT_DROP_OFF = 0.20   # an active weight above this is left out (delta>limit)
     # Data alerts (best_ideas_generator.data_alerts, the cron email) - symptoms of bad data, whatever the cause:
