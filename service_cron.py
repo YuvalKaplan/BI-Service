@@ -48,7 +48,12 @@ if __name__ == '__main__':
         # its funds' FMP profiles are updated by hand (scripts/current_sec_active_etfs.py): an email of
         # its own on the reminder day, first so a failed step can't skip it.
         if run_day.day == config.Schedule.SEC_LIST_REMINDER_DAY:
-            reminder = ncen.reminder(run_day)
+            try:
+                next_pool = etf_selection.next_pool(run_day)
+            except Exception as e:
+                log.record_error(f"Next quarterly ETF pool unknown: {e}")
+                next_pool = None
+            reminder = ncen.reminder(run_day, next_pool)
             sender.send_admin(subject="Reminder: update the SEC active ETF list", message=reminder, html=text_format.to_html(reminder))
 
         if weekday in config.Schedule.DAILY_RUN_DAYS:

@@ -38,7 +38,7 @@ Active ETFs are used rather than mutual funds because they publish their holding
 
 | Step | What happens | Cadence |
 |------|--------------|---------|
-| Manager universe | Every ETF that tells the SEC it is not an index fund; its profile decides whether it is a diversified equity fund that qualifies ([§3](#3-the-manager-universe-actively-managed-equity-etfs)) | Monthly list, rules re-checked daily |
+| Manager universe | Every ETF that tells the SEC it is not an index fund; its profile decides whether it is a diversified equity fund that qualifies ([§3](#3-the-manager-universe-actively-managed-equity-etfs)) | Monthly list, rules re-checked daily, new funds added quarterly |
 | Holdings | Each qualifying ETF's holdings, every line identified as a company ([§4](#4-holdings)) | Daily (Tue–Sat); most ETFs refresh weekly |
 | Company data | Prices, market caps, share-class consolidation, region, validation ([§5](#5-company-data-and-data-quality)); each company's style and each International company's market ([§7](#7-each-companys-peers-style-and-market)) | Daily |
 | Size breakpoints | Where "large cap" ends, measured from the total market ([§6](#6-market-size-and-the-reference-benchmarks)) | Weekly |
@@ -100,7 +100,7 @@ Each equity fund is profiled from its holdings against our company data and the 
 
 ### Selection rules
 
-A profiled equity fund feeds the best ideas (**active**) when it passes every rule. The rules keep out funds whose overweights would reflect a mandate rather than stock selection within a broad large-cap market: **derivative strategies, funds that follow an index, equal-weighted funds, funds that don't publish their holdings daily, sector and thematic funds, single-country funds, very small funds, and funds investing mostly outside the large-cap universe the reference benchmarks measure** ([§6](#6-market-size-and-the-reference-benchmarks)). The rules are applied every time holdings are read, so a fund that drifts out of its mandate drops out on its own and returns when it comes back – except a fund that has used derivatives, which never returns, and one whose holdings stopped updating, which has to update regularly for 30 days first.
+A profiled equity fund feeds the best ideas (**active**) when it passes every rule and is in the quarter's pool of managers (below). The rules keep out funds whose overweights would reflect a mandate rather than stock selection within a broad large-cap market: **derivative strategies, funds that follow an index, equal-weighted funds, funds that don't publish their holdings daily, sector and thematic funds, single-country funds, very small funds, and funds investing mostly outside the large-cap universe the reference benchmarks measure** ([§6](#6-market-size-and-the-reference-benchmarks)). The rules are applied every time holdings are read, so a fund that drifts out of its mandate drops out on its own and returns when it comes back – except a fund that has used derivatives, which never returns, and one whose holdings stopped updating, which has to update regularly for 30 days first.
 
 | Rule | Passes when | Why |
 |------|-------------|-----|
@@ -121,6 +121,10 @@ A profiled equity fund feeds the best ideas (**active**) when it passes every ru
 | Duplicate | Only one row per fund | A fund moved to a new trust is briefly listed twice under one ticker; it must count once. |
 
 Anything unknown fails its rule – except the rules measured on the fund's stored holdings (sector concentration, benchmark coverage, a Global fund's stocks per part, equal weighting), which a newly listed fund passes until its first holdings are read; it does not become active before then.
+
+**New funds join quarterly.** The pool of managers is set once a quarter, at the first weekly recalculation of each calendar quarter – the same one that recalculates the market split and at which a fund following the model trades every position back to its target. Every fund that passes the rules then is in the pool; a fund that qualifies later waits for the next quarter. Between quarters a manager can only leave or return: one that fails a rule stops counting at once, and one already in the quarter's pool counts again when it passes. A manager already in the pool whose holdings file is merely late on the day keeps its place, and returns when the file does.
+
+The reason is turnover. A new manager brings ten new ideas, which move the scores and can replace holdings although no existing manager has changed its mind. Adding new managers only when the portfolio is realigned anyway keeps those changes to one date a quarter; in between, changes come mainly from the existing managers' own convictions. Leaving isn't held back in the same way, because a fund that no longer qualifies, or whose data has stopped, shouldn't go on influencing the portfolio.
 
 ### How the selection rules are measured and set
 
@@ -435,7 +439,7 @@ The model portfolio sets target weights; it doesn't track how positions drift wi
 1. **Name changes, at each recalculation.** The fund sells the names the model has sold and buys the model's new names at the target weight, in the same bucket. Cash left over goes into the positions furthest below target, and any shortfall is raised from the positions furthest above.
 2. **Position limits, every two weeks.** Any position below 1.5% or above 2.5% of net assets is traded back to 2%. Positions within those limits are left alone.
 3. **Deposits and withdrawals.** Deposits go into the positions below target, largest shortfall first. Withdrawals come from the positions above target, largest excess first.
-4. **Quarterly realignment.** In the first week of each calendar quarter, when the market split is recalculated, every position is traded back to its target, and the number of names in each bucket follows the new split.
+4. **Quarterly realignment.** In the first week of each calendar quarter, when the market split is recalculated and new managers join, every position is traded back to its target, and the number of names in each bucket follows the new split.
 5. **Minimum trade size.** Orders below 0.02% of net assets are skipped.
 
 Trading back only the positions outside the limits, and using deposits and withdrawals to correct the rest, keeps the fund close to its target weights with fewer trades than restoring every position at each recalculation.
@@ -492,7 +496,7 @@ Alerts are raised only on companies that could enter or leave a model portfolio 
 **Limitations**
 
 - **Holdings lag.** Active ETFs publish their holdings daily and the data vendor carries most of them daily, but a day or two behind the fund's own file, and the recalculation runs before that day's file arrives: the positions used are typically one to two trading days old, and up to a week old when the vendor is late with a fund.
-- **New funds join late.** A fund appears on the active list only after its trust's first N-CEN filing after launch (up to a year), and the list is refreshed monthly.
+- **New funds join late.** A fund appears on the active list only after its trust's first N-CEN filing after launch (up to a year), and a qualifying fund then waits for the next quarterly addition.
 - **Active ETFs only.** Mutual funds and separately managed accounts, which hold most active assets, are not covered; the manager population is younger and skewed toward sponsors that have launched ETFs.
 - **Vendor data.** Holdings, prices, share counts, style factors and ESG come from one vendor (FMP); the validation in [§5](#5-company-data-and-data-quality) catches known failure modes but cannot rule out every error. Lines that cannot be identified (a small share of weight, mostly emerging-market names) take no part.
 - **No International style split** – International value / growth funds rely on style classification without an International style benchmark (International is split by market instead).
@@ -548,6 +552,7 @@ Alerts are raised only on companies that could enter or leave a model portfolio 
 | Equal weighting | Excluded when the fund says it weights equally and its 90th-percentile position is under 2× its 10th-percentile one |
 | Holdings freshness | Latest holdings ≤ 7 days old |
 | Holdings updates | Excluded when the files stay identical for 10 days; returns after 30 days of regular updates |
+| New funds | Quarterly, with the market split; between quarters managers can only leave or return |
 | Holding-line price check (lines listed by name only, or named unlike the matched company) | Within 1.5× of the latest price of one of the company's listings |
 
 ### Company data and large cap
